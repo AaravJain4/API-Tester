@@ -32,13 +32,28 @@ export const normalizeCurlInput = (input) => {
   clean = clean.replace(/`[ \t]*\n/g, ' ');
   clean = clean.replace(/\^[ \t]*\n/g, ' ');
 
-  // cmd.exe continuations that lost their newline while being pasted. The
-  // caret can end up glued to the next token (e.g. `curl ^"https://..."`), so
-  // strip any caret that opens a token at the start of the command.
-  clean = clean.replace(/(^|\s)\^+(?=\S)/g, '$1');
-  clean = clean.replace(/(^|\s)\^(?=\s|$)/g, '$1');
-  clean = clean.replace(/\^(?=\s+-{1,2})/g, '');
-  clean = clean.replace(/\^\s*$/g, '');
+  // cmd.exe removes the newline when a command is pasted into a one-line
+  // input, leaving its `^` escape characters behind. Chrome's "Copy as cURL
+  // (cmd)" output escapes quotes as `^"`, parentheses as `^(...^)` and inner
+  // quotes as `^\^"`, so a stray caret tends to end up glued to the closing
+  // quote (`.../^"`) and gets URL-encoded as %5E.
+  //
+  // Detect that style, protect real `^^` (a literal caret), then drop every
+  // remaining caret so the paired quote/paren is left for the tokenizer.
+  const isCmdEscaped =
+    /(^|\s)\^"/.test(clean) || /\^\\\^"/.test(clean) || /\^\^/.test(clean);
+
+  if (isCmdEscaped) {
+    const literalCaret = '\u0000CARET\u0000';
+    clean = clean.split('^^').join(literalCaret);
+    clean = clean.replace(/\^/g, '');
+    clean = clean.split(literalCaret).join('^');
+  } else {
+    clean = clean.replace(/(^|\s)\^+(?=\S)/g, '$1');
+    clean = clean.replace(/(^|\s)\^(?=\s|$)/g, '$1');
+    clean = clean.replace(/\^(?=\s+-{1,2})/g, '');
+    clean = clean.replace(/\^\s*$/g, '');
+  }
 
   // Orphaned PowerShell backticks.
   clean = clean.replace(/(^|\s)`(?=\s|$)/g, '$1');

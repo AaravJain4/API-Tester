@@ -1,321 +1,145 @@
-# 🚀 API Tester Pro
+# SIGNAL — HTTP Workbench
 
-A powerful, modern, and beautiful API testing tool built with React - similar to Postman but with a premium dark-themed interface.
+A keyboard-driven API client with a deliberately sharp, terminal-inspired interface. Send requests through a local Cloudflare Worker proxy or straight from the browser, inspect the wire, run assertions, and generate client code.
 
-![API Tester Pro](https://img.shields.io/badge/React-18.3-blue?logo=react)
-![Vite](https://img.shields.io/badge/Vite-7.3-purple?logo=vite)
-![License](https://img.shields.io/badge/license-MIT-green)
+![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-7-646cff?logo=vite&logoColor=white)
+![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-f38020?logo=cloudflare&logoColor=white)
+![License](https://img.shields.io/badge/license-MIT-9dff4f)
 
-## ✨ Features
+## Features
 
-### 🎯 Core Functionality
+- **Full request editor** — method, URL, query params, headers, JSON / raw / form-data bodies, and file uploads.
+- **Three auth modes** — Bearer, Basic, and API key, generated at send time with environment variables resolved.
+- **cURL import that survives real terminals** — paste commands copied from bash, PowerShell, cmd, or browser DevTools. Stray `^` and backtick continuations are cleaned up automatically.
+- **Proxy or direct routing** — forward through the bundled Cloudflare Worker to bypass CORS, or call the API directly. Optional automatic fallback when the worker is unreachable.
+- **Response inspector** — status, timing, size, headers, pretty/raw body, JSON syntax highlighting, copy, and download (including binary responses).
+- **Assertions & scripts** — pre-request scripts plus post-response tests (`toBe`, `toEqual`, `toContain`, `toMatch`, `toHaveProperty`, and more).
+- **Collections & folders** — create, rename, duplicate, delete, import, and export requests, persisted in `localStorage`.
+- **Environment variables** — use `{{name}}` anywhere in the request; values are stored locally and never sent to a third party.
+- **History** — searchable run log of recent requests with status and duration.
+- **Command palette** — `Ctrl/Cmd + K` to jump to any saved request or action.
+- **Five code generators** — cURL, JavaScript `fetch`, Python `requests`, Node `axios`, and PHP cURL.
 
-- **HTTP Methods Support**: GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD
-- **Request Configuration**:
-  - URL input with environment variable support
-  - Query parameters (key-value pairs with enable/disable toggles)
-  - Custom headers
-  - Request body (JSON, Form Data, Raw)
-- **Response Display**:
-  - Status code with color-coded badges
-  - Response time tracking
-  - Formatted JSON response body
-  - Response headers viewer
-  - Timestamp tracking
+## Quick start
 
-### 🎨 Enhanced Features
-
-#### 1. **🔐 Authorization**
-
-- **NEW:** Dedicated Authorization tab
-- Bearer Token authentication
-- Basic Auth (username/password)
-- API Key authentication
-- Environment variable support in all auth types
-- Automatic header generation
-
-#### 2. **⚡ Tests & Scripts**
-
-- **NEW:** Pre-request scripts (JavaScript)
-- **NEW:** Automated response testing
-- Built-in test assertions (toBe, toEqual, toContain, toBeLessThan)
-- Visual test results with pass/fail indicators
-- Test execution context with response data
-
-#### 3. **💻 Multi-Language Code Generation**
-
-- **NEW:** 5 programming languages supported:
-  - cURL (command-line)
-  - JavaScript (Fetch API)
-  - Python (Requests library)
-  - Node.js (Axios)
-  - PHP (cURL)
-- Includes all headers, auth, params, and body
-- Copy-ready code snippets
-- Environment variables automatically replaced
-
-#### 4. **📊 Extended Response Viewer**
-
-- **NEW:** Pretty/Raw/Headers/Test Results tabs
-- Response size display (bytes/KB/MB)
-- Enhanced metadata (status, time, size, timestamp)
-- Test results visualization
-- Improved JSON formatting
-
-#### 5. **Environment Variables**
-
-- Define reusable variables with `{{variableName}}` syntax
-- Use variables in URLs, headers, params, body, and auth
-- Persistent storage in localStorage
-- Easy management interface
-
-#### 6. **Request History**
-
-- Automatically saves last 50 requests
-- View past requests with method, URL, status, and response time
-- Click to reload any previous request
-- Persistent storage across sessions
-- Clear history option
-
-#### 7. **Premium UI/UX**
-
-- Modern dark theme with gradient accents
-- Smooth animations and transitions
-- Responsive design for all screen sizes
-- Method-specific color coding
-- Status code color indicators (2xx, 3xx, 4xx, 5xx)
-- Loading states with animations
-- Glassmorphism effects
-
-#### 8. **Developer Experience**
-
-- Keyboard shortcuts (Enter to send request)
-- Monospace fonts for code/URLs
-- Syntax highlighting for JSON
-- Toggle-able parameters and headers
-- Auto-formatting for JSON responses
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-- Node.js 20.19+ or 22.12+ (recommended)
-- npm or yarn
-
-### Installation
-
-1. **Clone or navigate to the project directory**:
-
-```bash
-cd CRUD
-```
-
-2. **Install dependencies**:
+Requirements: Node.js 20.19+ or 22.12+, and npm.
 
 ```bash
 npm install
-```
-
-3. **Start the development server**:
-
-```bash
 npm run dev
 ```
 
-4. **Open your browser**:
-   Navigate to `http://localhost:5173`
+Open the printed local URL (usually `http://localhost:5173`).
 
-## 📖 Usage Guide
+On Windows PowerShell, use `npm.cmd` if script execution is blocked:
 
-### Making a Request
-
-1. **Select HTTP Method**: Choose from the dropdown (GET, POST, PUT, etc.)
-2. **Enter URL**: Type your API endpoint in the URL field
-3. **Add Parameters** (Optional):
-   - Click "Query Params" tab
-   - Add key-value pairs
-   - Toggle checkboxes to enable/disable specific params
-4. **Add Headers** (Optional):
-   - Click "Headers" tab
-   - Add custom headers like Authorization, Content-Type, etc.
-5. **Add Body** (For POST/PUT/PATCH):
-   - Click "Body" tab
-   - Select format: JSON, Form Data, or Raw
-   - Enter your request payload
-6. **Click Send**: Hit the "Send" button or press Enter
-
-### Using Environment Variables
-
-1. Click the **⚙️ icon** in the header
-2. Add variable name and value pairs
-3. Use in requests with `{{variableName}}` syntax
-4. Example:
-   - Variable: `baseUrl` = `https://api.example.com`
-   - URL: `{{baseUrl}}/users`
-
-### Viewing History
-
-1. Click the **🕐 icon** in the header
-2. Browse previous requests
-3. Click any item to reload that request
-4. Use "Clear All" to reset history
-
-### Generating Code
-
-1. Configure your request
-2. Click the "Code" tab
-3. Copy the generated cURL command
-4. Use in terminal or scripts
-
-## 🎨 Color Coding
-
-### HTTP Methods
-
-- **GET**: Green
-- **POST**: Yellow
-- **PUT**: Blue
-- **PATCH**: Purple
-- **DELETE**: Red
-- **OPTIONS**: Cyan
-- **HEAD**: Orange
-
-### Status Codes
-
-- **2xx (Success)**: Green
-- **3xx (Redirect)**: Yellow
-- **4xx (Client Error)**: Orange
-- **5xx (Server Error)**: Red
-
-## 🛠️ Technical Stack
-
-- **Framework**: React 18.3
-- **Build Tool**: Vite 7.3
-- **Styling**: Vanilla CSS with CSS Variables
-- **Fonts**:
-  - Inter (UI)
-  - Fira Code (Code/Monospace)
-- **Storage**: localStorage for persistence
-- **HTTP Client**: Fetch API
-
-## 📁 Project Structure
-
-```
-CRUD/
-├── src/
-│   ├── App.jsx          # Main application component
-│   ├── App.css          # Component-specific styles
-│   ├── index.css        # Global design system
-│   └── main.jsx         # Application entry point
-├── index.html           # HTML template
-├── package.json         # Dependencies
-└── vite.config.js       # Vite configuration
+```powershell
+npm.cmd install
+npm.cmd run dev
 ```
 
-## 🎯 Key Features Explained
-
-### Request Configuration
-
-The app supports comprehensive request configuration:
-
-- **URL Builder**: Automatically constructs URLs with query parameters
-- **Header Management**: Add/remove custom headers with toggle controls
-- **Body Types**: Support for JSON, form-encoded, and raw data
-- **Variable Substitution**: Replace `{{variables}}` throughout the request
-
-### Response Handling
-
-Smart response processing:
-
-- **Content-Type Detection**: Automatically parses JSON responses
-- **Performance Metrics**: Tracks and displays request duration
-- **Error Handling**: Graceful error messages for failed requests
-- **Header Inspection**: View all response headers
-
-### Data Persistence
-
-- **Request History**: Last 50 requests saved to localStorage
-- **Environment Variables**: Persistent variable storage
-- **Session Recovery**: Reload previous configurations
-
-## 🚀 Building for Production
+### Start the proxy (optional but recommended)
 
 ```bash
-npm run build
+cd api-tester-proxy
+npm install
+npm run dev
 ```
 
-The production-ready files will be in the `dist/` directory.
+The worker listens on `http://127.0.0.1:8787/proxy`, which is the default proxy endpoint. The app falls back to direct browser requests if the worker is unreachable (configurable in **Environment → Network**).
 
-## 🎨 Customization
+## Keyboard shortcuts
 
-### Changing Colors
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl/Cmd + K` | Open the command palette |
+| `Ctrl/Cmd + Enter` | Send the current request |
+| `Ctrl/Cmd + S` | Save or update the current request |
+| `Ctrl/Cmd + N` | Start a new request |
+| `Ctrl/Cmd + B` | Toggle the collections sidebar |
+| `Ctrl/Cmd + Shift + C` | Import a cURL command |
+| `Alt + 1…6` | Jump between request tabs |
+| `Esc` | Close overlays and drawers |
 
-Edit CSS variables in `src/index.css`:
+## cURL import
 
-```css
-:root {
-  --primary-500: hsl(220, 75%, 55%);
-  --bg-primary: hsl(220, 20%, 8%);
-  /* ... more variables */
-}
+Paste a command anywhere in one of these ways:
+
+1. Press `Ctrl/Cmd + Shift + C` or click **Import cURL**.
+2. Paste directly into the URL field — the app detects cURL and autofills the editor.
+3. Type or paste a cURL command into the URL field and press Tab/Enter.
+
+Bash (`\`), PowerShell (`` ` ``), and cmd (`^`) line continuations are normalized, including the caret artifacts left behind when a multi-line command collapses onto one line.
+
+## Configuration
+
+### Frontend
+
+Set `VITE_PROXY_URL` at build time to point at a deployed worker:
+
+```bash
+VITE_PROXY_URL=https://your-worker.workers.dev/proxy npm run build
 ```
 
-### Adding New Features
+The endpoint, proxy/direct routing, redirect behavior, and direct fallback can also be changed at runtime in **Environment → Network**.
 
-The component structure is modular and easy to extend:
+### Proxy worker
 
-- Add new tabs in the request section
-- Extend the response viewer
-- Add new code generation formats
+Configuration lives in `api-tester-proxy/wrangler.jsonc`:
 
-## 🐛 Troubleshooting
+| Variable | Purpose |
+| --- | --- |
+| `ALLOWED_ORIGINS` | Comma-separated origins allowed by CORS |
+| `ALLOW_ANY_ORIGIN` | Set `"true"` to allow all origins (development only) |
+| `PROXY_TIMEOUT_MS` | Upstream timeout in milliseconds |
+| `MAX_REQUEST_BYTES` | Maximum accepted request body size |
+| `MAX_RESPONSE_BYTES` | Maximum proxied response size (`0` disables the limit) |
+| `PROXY_ROUTE_PATH` | Worker route, defaults to `/proxy` |
 
-### CORS Errors
+The worker blocks private and reserved target hosts (SSRF protection) and filters hop-by-hop headers.
 
-If you encounter CORS errors:
+## Scripts
 
-- Use a CORS proxy for development
-- Configure your API server to allow CORS
-- Use browser extensions (for testing only)
+Root project:
 
-### Node Version Warning
+```bash
+npm run dev      # Vite dev server
+npm run build    # production build into dist/
+npm run preview  # preview the production build
+npm run lint     # ESLint
+```
 
-If you see Node.js version warnings:
+Proxy project:
 
-- The app will still work with Node 20.16+
-- For best compatibility, upgrade to Node 20.19+ or 22.12+
+```bash
+cd api-tester-proxy
+npm run dev      # wrangler dev
+npm run deploy   # wrangler deploy
+npm test         # Vitest
+```
 
-## 📝 License
+## Project structure
 
-MIT License - feel free to use this project for personal or commercial purposes.
+```
+API-Tester/
+├── src/
+│   ├── App.jsx                 # App shell and wiring
+│   ├── components/             # Header, Sidebar, RequestTabs, ResponseViewer,
+│   │                           # SidePanel, CommandPalette, modals, icons
+│   ├── hooks/                  # Request, auth, collections, environment,
+│   │                           # history, settings
+│   ├── services/apiService.js  # Proxy/direct transport, response parsing, tests
+│   └── utils/                  # cURL parser, helpers, code generators
+├── public/signal.svg
+├── api-tester-proxy/           # Cloudflare Worker proxy + tests
+└── vite.config.js
+```
 
-## 🙏 Acknowledgments
+## Data & privacy
 
-- Inspired by Postman and Insomnia
-- Built with modern web technologies
-- Designed for developers, by developers
+Collections, environment variables, settings, and history are stored only in the browser's `localStorage`. Requests are sent to the URL you enter, either directly or through the proxy worker you configure.
 
-## 🔮 Future Enhancements
+## License
 
-Completed features:
-
-- [x] ~~Authentication helpers (OAuth, JWT)~~ ✅ **DONE** - Bearer, Basic, API Key auth
-- [x] ~~Add new tabs in the request section~~ ✅ **DONE** - Authorization, Tests tabs
-- [x] ~~Extend the response viewer~~ ✅ **DONE** - Pretty/Raw/Headers/Tests tabs
-- [x] ~~Add new code generation formats~~ ✅ **DONE** - 5 languages supported
-
-Potential future features:
-
-- [ ] Collections/Folders for organizing requests
-- [ ] OAuth 2.0 flow automation
-- [ ] Request/Response interceptors
-- [ ] GraphQL support
-- [ ] WebSocket testing
-- [ ] Import/Export collections
-- [ ] Themes (light mode)
-- [ ] Collaborative features
-- [ ] Mock server
-- [ ] API documentation generator
-
----
-
-**Made with ❤️ using React and Vite**
+MIT

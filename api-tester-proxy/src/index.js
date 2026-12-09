@@ -6,7 +6,7 @@ import { forwardRequest } from "./proxy.js";
 import { parseProxyRequest } from "./request.js";
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env) {
     const config = getConfig(env);
     const log = createLogger(config);
 

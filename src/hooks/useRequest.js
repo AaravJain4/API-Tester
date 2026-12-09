@@ -1,90 +1,46 @@
 import { useState } from 'react';
 
+const emptyRow = () => ({ key: '', value: '', enabled: true });
+const emptyFormRow = () => ({ key: '', value: '', type: 'text', file: null, enabled: true });
+
+const normalizeRows = (rows, factory) => {
+  const list = Array.isArray(rows) && rows.length > 0 ? rows : [factory()];
+  return list.map((row) => ({ ...factory(), ...row }));
+};
+
 export const useRequest = () => {
   const [method, setMethod] = useState('GET');
   const [url, setUrl] = useState('');
-  const [params, setParams] = useState([{ key: '', value: '', enabled: true }]);
-  const [headers, setHeaders] = useState([{ key: '', value: '', enabled: true }]);
+  const [params, setParams] = useState([emptyRow()]);
+  const [headers, setHeaders] = useState([emptyRow()]);
   const [body, setBody] = useState('');
   const [bodyType, setBodyType] = useState('json');
-  const [formParams, setFormParams] = useState([
-    { key: '', value: '', type: 'text', file: null, enabled: true },
-  ]);
+  const [formParams, setFormParams] = useState([emptyFormRow()]);
 
-  const addParam = () => {
-    setParams([...params, { key: '', value: '', enabled: true }]);
+  const patchRows = (setter, factory) => (index, field, value) => {
+    setter((previous) => {
+      const next = previous.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, [field]: value } : row
+      );
+
+      const last = next[next.length - 1];
+      const touchedValueField = ['key', 'value', 'file'].includes(field);
+      const hasContent = last && (String(last.key || '').trim() || String(last.value || '').trim() || last.file);
+
+      if (touchedValueField && hasContent) {
+        next.push(factory());
+      }
+
+      return next;
+    });
   };
 
-  const updateParam = (index, field, value) => {
-    const newParams = [...params];
-    newParams[index][field] = value;
-    setParams(newParams);
+  const removeRow = (setter, factory) => (index) => {
+    setter((previous) => {
+      const next = previous.filter((_, rowIndex) => rowIndex !== index);
+      return next.length > 0 ? next : [factory()];
+    });
   };
-
-  const removeParam = (index) => {
-    setParams(params.filter((_, i) => i !== index));
-  };
-
-  const addHeader = () => {
-    setHeaders([...headers, { key: '', value: '', enabled: true }]);
-  };
-
-  const updateHeader = (index, field, value) => {
-    const newHeaders = [...headers];
-    newHeaders[index][field] = value;
-    setHeaders(newHeaders);
-  };
-
-  const removeHeader = (index) => {
-    setHeaders(headers.filter((_, i) => i !== index));
-  };
-
-  const addFormParam = () => {
-    setFormParams([
-      ...formParams,
-      { key: '', value: '', type: 'text', file: null, enabled: true },
-    ]);
-  };
-
-  const updateFormParam = (index, field, value) => {
-    const newFormParams = [...formParams];
-    newFormParams[index][field] = value;
-    setFormParams(newFormParams);
-  };
-
-  const removeFormParam = (index) => {
-    setFormParams(formParams.filter((_, i) => i !== index));
-  };
-
-  const resetRequest = () => {
-    setMethod('GET');
-    setUrl('');
-    setParams([{ key: '', value: '', enabled: true }]);
-    setHeaders([{ key: '', value: '', enabled: true }]);
-    setBody('');
-    setBodyType('json');
-    setFormParams([{ key: '', value: '', type: 'text', file: null, enabled: true }]);
-  };
-
-  const loadRequest = (request) => {
-    setMethod(request.method || 'GET');
-    setUrl(request.url || '');
-    setParams(request.params || [{ key: '', value: '', enabled: true }]);
-    setHeaders(request.headers || [{ key: '', value: '', enabled: true }]);
-    setBody(request.body || '');
-    setBodyType(request.bodyType || 'json');
-    setFormParams(request.formParams || [{ key: '', value: '', type: 'text', file: null, enabled: true }]);
-  };
-
-  const getRequestData = () => ({
-    method,
-    url,
-    params,
-    headers,
-    body,
-    bodyType,
-    formParams,
-  });
 
   return {
     method,
@@ -101,17 +57,41 @@ export const useRequest = () => {
     setBodyType,
     formParams,
     setFormParams,
-    addParam,
-    updateParam,
-    removeParam,
-    addHeader,
-    updateHeader,
-    removeHeader,
-    addFormParam,
-    updateFormParam,
-    removeFormParam,
-    resetRequest,
-    loadRequest,
-    getRequestData,
+    addParam: () => setParams((previous) => [...previous, emptyRow()]),
+    updateParam: patchRows(setParams, emptyRow),
+    removeParam: removeRow(setParams, emptyRow),
+    addHeader: () => setHeaders((previous) => [...previous, emptyRow()]),
+    updateHeader: patchRows(setHeaders, emptyRow),
+    removeHeader: removeRow(setHeaders, emptyRow),
+    addFormParam: () => setFormParams((previous) => [...previous, emptyFormRow()]),
+    updateFormParam: patchRows(setFormParams, emptyFormRow),
+    removeFormParam: removeRow(setFormParams, emptyFormRow),
+    resetRequest: () => {
+      setMethod('GET');
+      setUrl('');
+      setParams([emptyRow()]);
+      setHeaders([emptyRow()]);
+      setBody('');
+      setBodyType('json');
+      setFormParams([emptyFormRow()]);
+    },
+    loadRequest: (request) => {
+      setMethod(request.method || 'GET');
+      setUrl(request.url || '');
+      setParams(normalizeRows(request.params, emptyRow));
+      setHeaders(normalizeRows(request.headers, emptyRow));
+      setBody(request.body || '');
+      setBodyType(request.bodyType || 'json');
+      setFormParams(normalizeRows(request.formParams, emptyFormRow));
+    },
+    getRequestData: () => ({
+      method,
+      url,
+      params,
+      headers,
+      body,
+      bodyType,
+      formParams,
+    }),
   };
 };

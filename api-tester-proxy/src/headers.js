@@ -3,7 +3,14 @@ import { ProxyError } from "./errors.js";
 
 const PROXY_CONTROL_HEADERS = new Set([
   "x-proxy-url",
+  "x-proxy-direct",
   "x-follow-redirects",
+]);
+
+const RECOMPUTED_HEADERS = new Set([
+  "content-length",
+  "host",
+  "connection",
 ]);
 
 export function filterRequestHeaders(inputHeaders) {
@@ -16,7 +23,11 @@ export function filterRequestHeaders(inputHeaders) {
   for (const [key, value] of entries) {
     const lowerKey = key.toLowerCase();
 
-    if (HOP_BY_HOP_HEADERS.has(lowerKey) || PROXY_CONTROL_HEADERS.has(lowerKey)) {
+    if (
+      HOP_BY_HOP_HEADERS.has(lowerKey) ||
+      PROXY_CONTROL_HEADERS.has(lowerKey) ||
+      RECOMPUTED_HEADERS.has(lowerKey)
+    ) {
       continue;
     }
 

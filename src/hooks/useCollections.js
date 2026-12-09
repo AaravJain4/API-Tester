@@ -1,296 +1,317 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { uniqueId } from '../utils/helpers';
+
+const STORAGE_KEY = 'apiCollections';
+
+const normalizeRequest = (request) => ({
+  ...request,
+  id: request.id || uniqueId(),
+  name: request.name || 'Untitled Request',
+  params: Array.isArray(request.params) ? request.params : [],
+  headers: Array.isArray(request.headers) ? request.headers : [],
+  formParams: Array.isArray(request.formParams) ? request.formParams : [],
+});
+
+const normalizeFolder = (folder) => ({
+  ...folder,
+  id: folder.id || uniqueId(),
+  name: folder.name || 'Untitled Folder',
+  requests: Array.isArray(folder.requests) ? folder.requests.map(normalizeRequest) : [],
+});
+
+const normalizeCollection = (collection) => ({
+  ...collection,
+  id: collection.id || uniqueId(),
+  name: collection.name || 'Untitled Collection',
+  folders: Array.isArray(collection.folders) ? collection.folders.map(normalizeFolder) : [],
+  requests: Array.isArray(collection.requests) ? collection.requests.map(normalizeRequest) : [],
+});
+
+const loadCollections = () => {
+  if (typeof window === 'undefined') return [];
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    return Array.isArray(parsed) ? parsed.map(normalizeCollection) : [];
+  } catch {
+    // A corrupt localStorage entry should not prevent the app from loading.
+    return [];
+  }
+};
 
 export const useCollections = () => {
-    const [collections, setCollections] = useState([]);
-    const [selectedCollection, setSelectedCollection] = useState(null);
-    const [selectedFolder, setSelectedFolder] = useState(null);
-    const [selectedRequest, setSelectedRequest] = useState(null);
+  const [collections, setCollections] = useState(loadCollections);
+  const [selectedCollection, setSelectedCollection] = useState(null);
+  const [selectedFolder, setSelectedFolder] = useState(null);
+  const [selectedRequest, setSelectedRequest] = useState(null);
 
-    // Load collections from localStorage
-    useEffect(() => {
-        const savedCollections = localStorage.getItem('apiCollections');
-        if (savedCollections) {
-            setCollections(JSON.parse(savedCollections));
-        }
-    }, []);
+  const commit = (updater) => {
+    setCollections((previous) => {
+      const next = updater(previous);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
 
-    // Save collections to localStorage
-    const saveCollections = (newCollections) => {
-        setCollections(newCollections);
-        localStorage.setItem('apiCollections', JSON.stringify(newCollections));
+  const createCollection = (name) => {
+    const newCollection = {
+      id: uniqueId(),
+      name: name.trim() || 'Untitled Collection',
+      folders: [],
+      requests: [],
+      createdAt: new Date().toISOString(),
+    };
+    commit((previous) => [...previous, newCollection]);
+    return newCollection;
+  };
+
+  const renameCollection = (collectionId, name) => {
+    commit((previous) =>
+      previous.map((collection) =>
+        collection.id === collectionId ? { ...collection, name: name.trim() || collection.name } : collection
+      )
+    );
+  };
+
+  const deleteCollection = (collectionId) => {
+    commit((previous) => previous.filter((collection) => collection.id !== collectionId));
+    if (selectedCollection?.id === collectionId) {
+      setSelectedCollection(null);
+      setSelectedFolder(null);
+      setSelectedRequest(null);
+    }
+  };
+
+  const createFolder = (collectionId, name) => {
+    const newFolder = {
+      id: uniqueId(),
+      name: name.trim() || 'Untitled Folder',
+      requests: [],
+      createdAt: new Date().toISOString(),
     };
 
-    const createCollection = (name) => {
-        const newCollection = {
-            id: Date.now().toString(),
-            name,
-            folders: [],
-            requests: [],
-            createdAt: new Date().toISOString(),
-        };
-        saveCollections([...collections, newCollection]);
-        return newCollection;
-    };
+    commit((previous) =>
+      previous.map((collection) =>
+        collection.id === collectionId
+          ? { ...collection, folders: [...collection.folders, newFolder] }
+          : collection
+      )
+    );
 
-    const updateCollection = (collectionId, updates) => {
-        const newCollections = collections.map((col) =>
-            col.id === collectionId ? { ...col, ...updates } : col
-        );
-        saveCollections(newCollections);
-    };
+    return newFolder;
+  };
 
-    const deleteCollection = (collectionId) => {
-        const newCollections = collections.filter((col) => col.id !== collectionId);
-        saveCollections(newCollections);
-        if (selectedCollection?.id === collectionId) {
-            setSelectedCollection(null);
-            setSelectedFolder(null);
-            setSelectedRequest(null);
-        }
-    };
-
-    const createFolder = (collectionId, name) => {
-        const newFolder = {
-            id: Date.now().toString(),
-            name,
-            requests: [],
-            createdAt: new Date().toISOString(),
-        };
-
-        const newCollections = collections.map((col) => {
-            if (col.id === collectionId) {
-                return {
-                    ...col,
-                    folders: [...col.folders, newFolder],
-                };
+  const renameFolder = (collectionId, folderId, name) => {
+    commit((previous) =>
+      previous.map((collection) =>
+        collection.id === collectionId
+          ? {
+              ...collection,
+              folders: collection.folders.map((folder) =>
+                folder.id === folderId ? { ...folder, name: name.trim() || folder.name } : folder
+              ),
             }
-            return col;
-        });
+          : collection
+      )
+    );
+  };
 
-        saveCollections(newCollections);
-        return newFolder;
-    };
+  const deleteFolder = (collectionId, folderId) => {
+    commit((previous) =>
+      previous.map((collection) =>
+        collection.id === collectionId
+          ? { ...collection, folders: collection.folders.filter((folder) => folder.id !== folderId) }
+          : collection
+      )
+    );
 
-    const updateFolder = (collectionId, folderId, updates) => {
-        const newCollections = collections.map((col) => {
-            if (col.id === collectionId) {
-                return {
-                    ...col,
-                    folders: col.folders.map((folder) =>
-                        folder.id === folderId ? { ...folder, ...updates } : folder
+    if (selectedFolder?.id === folderId) {
+      setSelectedFolder(null);
+      setSelectedRequest(null);
+    }
+  };
+
+  const saveRequest = (collectionId, folderId, requestData) => {
+    const newRequest = normalizeRequest({
+      ...requestData,
+      id: uniqueId(),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    commit((previous) =>
+      previous.map((collection) => {
+        if (collection.id !== collectionId) return collection;
+
+        if (folderId) {
+          return {
+            ...collection,
+            folders: collection.folders.map((folder) =>
+              folder.id === folderId
+                ? { ...folder, requests: [...folder.requests, newRequest] }
+                : folder
+            ),
+          };
+        }
+
+        return { ...collection, requests: [...collection.requests, newRequest] };
+      })
+    );
+
+    return newRequest;
+  };
+
+  const updateRequest = (collectionId, folderId, requestId, requestData) => {
+    const patch = { ...requestData, updatedAt: new Date().toISOString() };
+
+    commit((previous) =>
+      previous.map((collection) => {
+        if (collection.id !== collectionId) return collection;
+
+        if (folderId) {
+          return {
+            ...collection,
+            folders: collection.folders.map((folder) =>
+              folder.id === folderId
+                ? {
+                    ...folder,
+                    requests: folder.requests.map((request) =>
+                      request.id === requestId ? { ...request, ...patch } : request
                     ),
-                };
-            }
-            return col;
-        });
-        saveCollections(newCollections);
-    };
-
-    const deleteFolder = (collectionId, folderId) => {
-        const newCollections = collections.map((col) => {
-            if (col.id === collectionId) {
-                return {
-                    ...col,
-                    folders: col.folders.filter((folder) => folder.id !== folderId),
-                };
-            }
-            return col;
-        });
-        saveCollections(newCollections);
-        if (selectedFolder?.id === folderId) {
-            setSelectedFolder(null);
-            setSelectedRequest(null);
+                  }
+                : folder
+            ),
+          };
         }
-    };
 
-    const saveRequest = (collectionId, folderId, requestData) => {
-        const newRequest = {
-            id: Date.now().toString(),
-            ...requestData,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+        return {
+          ...collection,
+          requests: collection.requests.map((request) =>
+            request.id === requestId ? { ...request, ...patch } : request
+          ),
         };
+      })
+    );
 
-        const newCollections = collections.map((col) => {
-            if (col.id === collectionId) {
-                if (folderId) {
-                    // Save to folder
-                    return {
-                        ...col,
-                        folders: col.folders.map((folder) =>
-                            folder.id === folderId
-                                ? { ...folder, requests: [...folder.requests, newRequest] }
-                                : folder
-                        ),
-                    };
-                } else {
-                    // Save to collection root
-                    return {
-                        ...col,
-                        requests: [...col.requests, newRequest],
-                    };
-                }
-            }
-            return col;
-        });
+    if (selectedRequest?.id === requestId) {
+      setSelectedRequest((previous) => (previous ? { ...previous, ...patch } : previous));
+    }
+  };
 
-        saveCollections(newCollections);
-        return newRequest;
-    };
+  const renameRequest = (collectionId, folderId, requestId, name) => {
+    const nextName = name.trim() || 'Untitled Request';
+    updateRequest(collectionId, folderId, requestId, { name: nextName });
 
-    const updateRequest = (collectionId, folderId, requestId, requestData) => {
-        const newCollections = collections.map((col) => {
-            if (col.id === collectionId) {
-                if (folderId) {
-                    // Update in folder
-                    return {
-                        ...col,
-                        folders: col.folders.map((folder) =>
-                            folder.id === folderId
-                                ? {
-                                    ...folder,
-                                    requests: folder.requests.map((req) =>
-                                        req.id === requestId
-                                            ? { ...req, ...requestData, updatedAt: new Date().toISOString() }
-                                            : req
-                                    ),
-                                }
-                                : folder
-                        ),
-                    };
-                } else {
-                    // Update in collection root
-                    return {
-                        ...col,
-                        requests: col.requests.map((req) =>
-                            req.id === requestId
-                                ? { ...req, ...requestData, updatedAt: new Date().toISOString() }
-                                : req
-                        ),
-                    };
-                }
-            }
-            return col;
-        });
+    if (selectedRequest?.id === requestId) {
+      setSelectedRequest((previous) => (previous ? { ...previous, name: nextName } : previous));
+    }
+  };
 
-        saveCollections(newCollections);
-    };
+  const deleteRequest = (collectionId, folderId, requestId) => {
+    commit((previous) =>
+      previous.map((collection) => {
+        if (collection.id !== collectionId) return collection;
 
-    const deleteRequest = (collectionId, folderId, requestId) => {
-        const newCollections = collections.map((col) => {
-            if (col.id === collectionId) {
-                if (folderId) {
-                    // Delete from folder
-                    return {
-                        ...col,
-                        folders: col.folders.map((folder) =>
-                            folder.id === folderId
-                                ? {
-                                    ...folder,
-                                    requests: folder.requests.filter((req) => req.id !== requestId),
-                                }
-                                : folder
-                        ),
-                    };
-                } else {
-                    // Delete from collection root
-                    return {
-                        ...col,
-                        requests: col.requests.filter((req) => req.id !== requestId),
-                    };
-                }
-            }
-            return col;
-        });
-
-        saveCollections(newCollections);
-        if (selectedRequest?.id === requestId) {
-            setSelectedRequest(null);
+        if (folderId) {
+          return {
+            ...collection,
+            folders: collection.folders.map((folder) =>
+              folder.id === folderId
+                ? { ...folder, requests: folder.requests.filter((request) => request.id !== requestId) }
+                : folder
+            ),
+          };
         }
-    };
 
-    const duplicateRequest = (collectionId, folderId, requestId) => {
-        let requestToDuplicate = null;
-
-        collections.forEach((col) => {
-            if (col.id === collectionId) {
-                if (folderId) {
-                    const folder = col.folders.find((f) => f.id === folderId);
-                    requestToDuplicate = folder?.requests.find((r) => r.id === requestId);
-                } else {
-                    requestToDuplicate = col.requests.find((r) => r.id === requestId);
-                }
-            }
-        });
-
-        if (requestToDuplicate) {
-            const duplicated = {
-                ...requestToDuplicate,
-                id: Date.now().toString(),
-                name: `${requestToDuplicate.name} (Copy)`,
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString(),
-            };
-
-            const newCollections = collections.map((col) => {
-                if (col.id === collectionId) {
-                    if (folderId) {
-                        return {
-                            ...col,
-                            folders: col.folders.map((folder) =>
-                                folder.id === folderId
-                                    ? { ...folder, requests: [...folder.requests, duplicated] }
-                                    : folder
-                            ),
-                        };
-                    } else {
-                        return {
-                            ...col,
-                            requests: [...col.requests, duplicated],
-                        };
-                    }
-                }
-                return col;
-            });
-
-            saveCollections(newCollections);
-            return duplicated;
-        }
-    };
-
-    const importCollection = (collectionData) => {
-        const imported = {
-            ...collectionData,
-            id: Date.now().toString(),
-            createdAt: new Date().toISOString(),
+        return {
+          ...collection,
+          requests: collection.requests.filter((request) => request.id !== requestId),
         };
-        saveCollections([...collections, imported]);
-        return imported;
-    };
+      })
+    );
 
-    const exportCollection = (collectionId) => {
-        return collections.find((col) => col.id === collectionId);
-    };
+    if (selectedRequest?.id === requestId) {
+      setSelectedRequest(null);
+    }
+  };
 
-    return {
-        collections,
-        selectedCollection,
-        setSelectedCollection,
-        selectedFolder,
-        setSelectedFolder,
-        selectedRequest,
-        setSelectedRequest,
-        createCollection,
-        updateCollection,
-        deleteCollection,
-        createFolder,
-        updateFolder,
-        deleteFolder,
-        saveRequest,
-        updateRequest,
-        deleteRequest,
-        duplicateRequest,
-        importCollection,
-        exportCollection,
-    };
+  const duplicateRequest = (collectionId, folderId, requestId) => {
+    const collection = collections.find((item) => item.id === collectionId);
+    const folder = folderId ? collection?.folders.find((item) => item.id === folderId) : null;
+    const source = folder
+      ? folder.requests.find((request) => request.id === requestId)
+      : collection?.requests.find((request) => request.id === requestId);
+
+    if (!source) return null;
+
+    const duplicated = normalizeRequest({
+      ...source,
+      id: uniqueId(),
+      name: `${source.name || 'Request'} copy`,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    commit((previous) =>
+      previous.map((item) => {
+        if (item.id !== collectionId) return item;
+
+        if (folderId) {
+          return {
+            ...item,
+            folders: item.folders.map((folderItem) =>
+              folderItem.id === folderId
+                ? { ...folderItem, requests: [...folderItem.requests, duplicated] }
+                : folderItem
+            ),
+          };
+        }
+
+        return { ...item, requests: [...item.requests, duplicated] };
+      })
+    );
+
+    return duplicated;
+  };
+
+  const importCollection = (data) => {
+    const incoming = Array.isArray(data) ? data : [data];
+    const imported = incoming
+      .filter((item) => item && typeof item === 'object' && item.name)
+      .map(normalizeCollection);
+
+    if (imported.length === 0) {
+      throw new Error('The selected file does not contain a collection.');
+    }
+
+    commit((previous) => [...previous, ...imported]);
+    return imported;
+  };
+
+  const exportCollection = (collectionId) =>
+    collections.find((collection) => collection.id === collectionId) || null;
+
+  return {
+    collections,
+    selectedCollection,
+    setSelectedCollection,
+    selectedFolder,
+    setSelectedFolder,
+    selectedRequest,
+    setSelectedRequest,
+    createCollection,
+    renameCollection,
+    deleteCollection,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    saveRequest,
+    updateRequest,
+    renameRequest,
+    deleteRequest,
+    duplicateRequest,
+    importCollection,
+    exportCollection,
+  };
 };

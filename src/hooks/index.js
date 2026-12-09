@@ -4,3 +4,4 @@ export { useAuth } from './useAuth';
 export { useCollections } from './useCollections';
 export { useEnvironment } from './useEnvironment';
 export { useHistory } from './useHistory';
+export { useSettings } from './useSettings';

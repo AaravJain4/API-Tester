@@ -1,7 +1,8 @@
 {
-  "name": "crud",
+  "name": "signal-http-workbench",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "SIGNAL — a keyboard-driven HTTP workbench for testing REST APIs.",
   "type": "module",
   "scripts": {
     "dev": "vite",

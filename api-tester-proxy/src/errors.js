@@ -21,6 +21,7 @@ export function jsonError(message, status, corsHeaders, details = null) {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
+      "x-proxy-error": "true",
       ...corsHeaders,
     },
   });

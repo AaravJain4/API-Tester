@@ -46,7 +46,7 @@ npm.cmd run dev
 
 `npm run dev` starts a small Node relay on `http://127.0.0.1:8788/proxy` automatically. It speaks the same protocol as the Cloudflare Worker but, unlike a Worker, it can genuinely disable TLS certificate validation — that is what powers **Ignore SSL certificate errors** locally. Stop it with `SIGNAL_LOCAL_RELAY=off npm run dev` if you don't want it.
 
-Requests are routed automatically: local relay first, then the build-time Worker relay (from `VITE_PROXY_URL`), then the browser. Nothing is exposed in the UI.
+Requests are routed automatically: in development the local relay is tried first, then the build-time Worker relay (from `VITE_PROXY_URL`), then the browser. A deployed build tries the build-time relay first and only falls back to the local relay if that endpoint is unreachable. Nothing is exposed in the UI.
 
 To run the Worker locally as well (optional):
 
@@ -91,7 +91,7 @@ Set `VITE_PROXY_URL` at build time to point at your deployed Worker relay (a `.e
 VITE_PROXY_URL=https://your-worker.workers.dev/proxy npm run build
 ```
 
-In development the auto-started Node relay is tried first, so certificate bypass works offline and for CORS-restricted APIs. The same relay is attempted by deployed builds too: run `node api-tester-proxy/node-relay.mjs` locally (or start the dev server) and its origin is already allowlisted for the Netlify build. **Ignore SSL certificate errors** in **Environment → Network** controls the relay's TLS verification; redirect handling can also be changed there.
+In development the auto-started Node relay is tried first, so certificate bypass works offline and for CORS-restricted APIs. A deployed build tries `VITE_PROXY_URL` first, so normal traffic never touches localhost; the local relay is only a last-resort fallback when that relay is unreachable. **Ignore SSL certificate errors** in **Environment → Network** controls the relay's TLS verification; redirect handling can also be changed there.
 
 A Cloudflare Worker cannot skip TLS verification, so certificate bypass requires the Node relay. For a hosted deployment, run `api-tester-proxy/node-relay.mjs` on any Node host (with `ALLOWED_ORIGINS` set to your app's origin) and point `VITE_PROXY_URL` at it. The Worker remains available for CORS, with an automatic browser retry when a certificate fails.
 

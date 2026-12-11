@@ -15,7 +15,10 @@ const TEXTUAL_CONTENT_TYPES = [
 ];
 
 export const DEFAULT_PROXY_URL =
-  import.meta.env?.VITE_PROXY_URL || 'http://127.0.0.1:8787/proxy';
+  import.meta.env?.VITE_PROXY_URL ||
+  // Only fall back to the local `wrangler dev` relay while developing. A
+  // deployed build must never point at a visitor's localhost.
+  (import.meta.env?.DEV ? 'http://127.0.0.1:8787/proxy' : '');
 
 // Started automatically by the dev server. Unlike the Worker, this Node relay
 // can accept an untrusted certificate, so it is tried first in development.
@@ -230,14 +233,15 @@ export const sendApiRequest = async ({
   const startedAt = performance.now();
   const canRetry = !(bodyInfo.body instanceof ReadableStream);
 
-  // Try the local Node relay first: in development it is started by Vite, and
-  // in production a user can run it locally to get true certificate bypass.
-  // The build-time Worker relay and the browser are the remaining hops.
-  const relayUrls = [LOCAL_RELAY_URL];
+  // In development the local Node relay (started by Vite) is tried first so
+  // certificate bypass works even when the target blocks CORS. A deployed build
+  // tries the build-time relay first and only falls back to the local relay if
+  // that relay is unreachable — normal traffic never touches localhost.
+  const relayUrls = [];
   const configuredRelay = normalizeProxyUrl(proxyUrl);
-  if (configuredRelay && !relayUrls.includes(configuredRelay)) {
-    relayUrls.push(configuredRelay);
-  }
+  if (import.meta.env?.DEV) relayUrls.push(LOCAL_RELAY_URL);
+  if (configuredRelay) relayUrls.push(configuredRelay);
+  if (!relayUrls.includes(LOCAL_RELAY_URL)) relayUrls.push(LOCAL_RELAY_URL);
 
   let host = url;
   try {

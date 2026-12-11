@@ -1,6 +1,6 @@
 # SIGNAL — HTTP Workbench
 
-A keyboard-driven API client with a deliberately sharp, terminal-inspired interface. Send requests through a local Cloudflare Worker proxy or straight from the browser, inspect the wire, run assertions, and generate client code.
+A keyboard-driven API client with a deliberately sharp, terminal-inspired interface. Requests are routed automatically — through a Cloudflare Worker relay when it helps, straight from the browser when it doesn't — so you can inspect the wire, run assertions, and generate client code without babysitting a proxy toggle.
 
 ![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-7-646cff?logo=vite&logoColor=white)
@@ -10,9 +10,12 @@ A keyboard-driven API client with a deliberately sharp, terminal-inspired interf
 ## Features
 
 - **Full request editor** — method, URL, query params, headers, JSON / raw / form-data bodies, and file uploads.
+- **Multi-request tabs** — keep several requests open at once with Postman-style tabs, each with its own edits, auth, scripts, and response. Close with the tab's X (or middle-click) and add one with "+".
 - **Three auth modes** — Bearer, Basic, and API key, generated at send time with environment variables resolved.
 - **cURL import that survives real terminals** — paste commands copied from bash, PowerShell, cmd, or browser DevTools. Stray `^` and backtick continuations are cleaned up automatically.
-- **Proxy or direct routing** — forward through the bundled Cloudflare Worker to bypass CORS, or call the API directly. Optional automatic fallback when the worker is unreachable.
+- **Automatic routing** — requests are relayed through a Cloudflare Worker to bypass CORS, and fall back to the browser when the relay is unreachable. There is no proxy/direct switch to manage.
+- **Ignore SSL certificate errors** — like Postman, a certificate check that would fail (expired, self-signed, or missing an intermediate) is bypassed by the local Node relay, so the request still completes. Toggle it in **Environment → Network**.
+- **Responsive collections rail** — the sidebar opens on wide screens and tucks away on narrow ones, following the viewport as it changes.
 - **Response inspector** — status, timing, size, headers, pretty/raw body, JSON syntax highlighting, copy, and download (including binary responses).
 - **Assertions & scripts** — pre-request scripts plus post-response tests (`toBe`, `toEqual`, `toContain`, `toMatch`, `toHaveProperty`, and more).
 - **Collections & folders** — create, rename, duplicate, delete, import, and export requests, persisted in `localStorage`.
@@ -39,7 +42,13 @@ npm.cmd install
 npm.cmd run dev
 ```
 
-### Start the proxy (optional but recommended)
+### Relays
+
+`npm run dev` starts a small Node relay on `http://127.0.0.1:8788/proxy` automatically. It speaks the same protocol as the Cloudflare Worker but, unlike a Worker, it can genuinely disable TLS certificate validation — that is what powers **Ignore SSL certificate errors** locally. Stop it with `SIGNAL_LOCAL_RELAY=off npm run dev` if you don't want it.
+
+Requests are routed automatically: local relay first, then the build-time Worker relay (from `VITE_PROXY_URL`), then the browser. Nothing is exposed in the UI.
+
+To run the Worker locally as well (optional):
 
 ```bash
 cd api-tester-proxy
@@ -47,7 +56,7 @@ npm install
 npm run dev
 ```
 
-The worker listens on `http://127.0.0.1:8787/proxy`, which is the default proxy endpoint. The app falls back to direct browser requests if the worker is unreachable (configurable in **Environment → Network**).
+Then set `VITE_PROXY_URL=http://127.0.0.1:8787/proxy` in a `.env.local` file at the project root and restart the dev server.
 
 ## Keyboard shortcuts
 
@@ -76,13 +85,15 @@ Bash (`\`), PowerShell (`` ` ``), and cmd (`^`) line continuations are normalize
 
 ### Frontend
 
-Set `VITE_PROXY_URL` at build time to point at a deployed worker:
+Set `VITE_PROXY_URL` at build time to point at your deployed Worker relay (a `.env.local` file works for local development):
 
 ```bash
 VITE_PROXY_URL=https://your-worker.workers.dev/proxy npm run build
 ```
 
-The endpoint, proxy/direct routing, redirect behavior, and direct fallback can also be changed at runtime in **Environment → Network**.
+In development the auto-started Node relay is tried first, so certificate bypass works offline and for CORS-restricted APIs. The same relay is attempted by deployed builds too: run `node api-tester-proxy/node-relay.mjs` locally (or start the dev server) and its origin is already allowlisted for the Netlify build. **Ignore SSL certificate errors** in **Environment → Network** controls the relay's TLS verification; redirect handling can also be changed there.
+
+A Cloudflare Worker cannot skip TLS verification, so certificate bypass requires the Node relay. For a hosted deployment, run `api-tester-proxy/node-relay.mjs` on any Node host (with `ALLOWED_ORIGINS` set to your app's origin) and point `VITE_PROXY_URL` at it. The Worker remains available for CORS, with an automatic browser retry when a certificate fails.
 
 ### Proxy worker
 
@@ -129,16 +140,17 @@ API-Tester/
 │   │                           # SidePanel, CommandPalette, modals, icons
 │   ├── hooks/                  # Request, auth, collections, environment,
 │   │                           # history, settings
-│   ├── services/apiService.js  # Proxy/direct transport, response parsing, tests
+│   ├── services/apiService.js  # Automatic relay/direct transport, response parsing, tests
 │   └── utils/                  # cURL parser, helpers, code generators
 ├── public/signal.svg
-├── api-tester-proxy/           # Cloudflare Worker proxy + tests
+├── api-tester-proxy/           # Cloudflare Worker relay, Node TLS relay + tests
+│   └── node-relay.mjs          # Local relay that can ignore certificate errors
 └── vite.config.js
 ```
 
 ## Data & privacy
 
-Collections, environment variables, settings, and history are stored only in the browser's `localStorage`. Requests are sent to the URL you enter, either directly or through the proxy worker you configure.
+Collections, environment variables, settings, and history are stored only in the browser's `localStorage`. Requests are sent to the URL you enter — through the local Node relay when it is running, otherwise through the configured relay, otherwise directly from the browser. Relays forward your request headers and body to the target URL and do not store them.
 
 ## License
 

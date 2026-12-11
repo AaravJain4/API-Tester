@@ -7,7 +7,7 @@ export class ProxyError extends Error {
   }
 }
 
-export function jsonError(message, status, corsHeaders, details = null) {
+export function jsonError(message, status, corsHeaders, details = null, extraHeaders = {}) {
   const payload = {
     success: false,
     error: message,
@@ -23,6 +23,7 @@ export function jsonError(message, status, corsHeaders, details = null) {
       "content-type": "application/json; charset=utf-8",
       "x-proxy-error": "true",
       ...corsHeaders,
+      ...extraHeaders,
     },
   });
 }

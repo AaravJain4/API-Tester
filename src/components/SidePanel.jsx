@@ -5,7 +5,6 @@ import {
   formatRelativeTime,
   getStatusClass,
   matchesQuery,
-  normalizeProxyUrl,
 } from '../utils/helpers';
 import './SidePanel.css';
 
@@ -24,49 +23,7 @@ const Toggle = ({ checked, onChange, label, description }) => (
   </label>
 );
 
-const EnvironmentPanel = ({ environment, settings, updateSetting, resetSettings, onNotify }) => {
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState(null);
-
-  const testProxy = async () => {
-    const proxyUrl = normalizeProxyUrl(settings.proxyUrl);
-    if (!proxyUrl) {
-      onNotify('Add a proxy URL first', 'error');
-      return;
-    }
-
-    if (proxyUrl !== settings.proxyUrl) {
-      updateSetting('proxyUrl', proxyUrl);
-    }
-
-    setTesting(true);
-    setTestResult(null);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 7000);
-
-    try {
-      const response = await fetch(proxyUrl, {
-        method: 'GET',
-        headers: {
-          'x-proxy-url': 'https://httpbin.org/get',
-          'x-proxy-direct': '1',
-        },
-        signal: controller.signal,
-      });
-
-      if (response.headers.get('x-proxy-error') === 'true') {
-        setTestResult({ ok: false, message: 'Worker responded, but rejected the test target.' });
-      } else {
-        setTestResult({ ok: true, message: `Worker responded with HTTP ${response.status}.` });
-      }
-    } catch {
-      setTestResult({ ok: false, message: 'Worker did not respond. Is it running?' });
-    } finally {
-      clearTimeout(timeout);
-      setTesting(false);
-    }
-  };
-
+const EnvironmentPanel = ({ environment, settings, updateSetting, onNotify }) => {
   return (
     <div className="side-panel-body">
       <section className="side-section">
@@ -134,54 +91,9 @@ const EnvironmentPanel = ({ environment, settings, updateSetting, resetSettings,
         <div className="side-section-head">
           <div>
             <span className="eyebrow">NETWORK</span>
-            <h3>Request routing</h3>
+            <h3>Request behavior</h3>
           </div>
-          <span className={`status-chip small ${settings.useProxy ? 'is-on' : 'is-off'}`}>
-            <span className="status-led" />
-            {settings.useProxy ? 'PROXY' : 'DIRECT'}
-          </span>
         </div>
-
-        <Toggle
-          checked={settings.useProxy}
-          onChange={(value) => updateSetting('useProxy', value)}
-          label="Use the proxy worker"
-          description="Bypasses browser CORS restrictions by forwarding through Cloudflare Workers."
-        />
-
-        <label className="field">
-          <span className="field-label">Proxy endpoint</span>
-          <input
-            className="input"
-            value={settings.proxyUrl}
-            onChange={(event) => updateSetting('proxyUrl', event.target.value)}
-            onBlur={(event) => {
-              const normalized = normalizeProxyUrl(event.target.value);
-              if (normalized && normalized !== event.target.value) {
-                updateSetting('proxyUrl', normalized);
-              }
-            }}
-            placeholder="https://your-worker.workers.dev/proxy"
-            spellCheck={false}
-          />
-        </label>
-
-        <div className="settings-actions">
-          <button type="button" className="mini-btn" onClick={testProxy} disabled={testing}>
-            <Icon name={testing ? 'refresh' : 'wifi'} size={13} />
-            {testing ? 'Testing…' : 'Test worker'}
-          </button>
-          <button type="button" className="mini-btn" onClick={resetSettings}>
-            <Icon name="refresh" size={13} /> Reset
-          </button>
-        </div>
-
-        {testResult && (
-          <p className={`inline-status ${testResult.ok ? 'is-ok' : 'is-bad'}`}>
-            <Icon name={testResult.ok ? 'check' : 'alert'} size={13} />
-            {testResult.message}
-          </p>
-        )}
 
         <Toggle
           checked={settings.followRedirects}
@@ -191,16 +103,16 @@ const EnvironmentPanel = ({ environment, settings, updateSetting, resetSettings,
         />
 
         <Toggle
-          checked={settings.fallbackToDirect}
-          onChange={(value) => updateSetting('fallbackToDirect', value)}
-          label="Fallback to direct"
-          description="If the worker is unreachable or cannot validate an upstream certificate, retry the request directly from the browser."
+          checked={settings.ignoreSslErrors}
+          onChange={(value) => updateSetting('ignoreSslErrors', value)}
+          label="Ignore SSL certificate errors"
+          description="If a certificate check fails, retry the request from your browser instead of stopping at the error. Useful for expired or self-signed certificates."
         />
 
         <p className="side-note">
           <Icon name="info" size={14} />
-          Direct mode only works when the target API allows CORS. The local worker starts with
-          {' '}<code className="inline-code">npm run dev</code> in <code className="inline-code">api-tester-proxy/</code>.
+          Requests are routed automatically, so there is nothing to configure here. Cross-origin
+          APIs and certificate failures are retried where possible.
         </p>
       </section>
     </div>
@@ -301,7 +213,6 @@ const SidePanel = ({
   environment,
   settings,
   updateSetting,
-  resetSettings,
   history,
   onLoadHistory,
   onClearHistory,
@@ -328,7 +239,6 @@ const SidePanel = ({
             environment={environment}
             settings={settings}
             updateSetting={updateSetting}
-            resetSettings={resetSettings}
             onNotify={onNotify}
           />
         ) : (

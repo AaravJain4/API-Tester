@@ -4,7 +4,6 @@ import './Header.css';
 
 const Header = ({
   envCount,
-  proxyOn,
   selectedName,
   selectedMethod,
   onOpenEnv,
@@ -54,12 +53,12 @@ const Header = ({
     <div className="topbar-actions">
       <button
         type="button"
-        className={`status-chip ${proxyOn ? 'is-on' : 'is-off'}`}
+        className="status-chip is-on"
         onClick={onOpenEnv}
-        title="Environment variables and network settings"
+        title="Environment variables and request settings"
       >
         <span className="status-led" />
-        <span className="status-chip-label">{proxyOn ? 'PROXY' : 'DIRECT'}</span>
+        <span className="status-chip-label">ENV</span>
         <span className="status-chip-meta">{envCount} VARS</span>
       </button>
 

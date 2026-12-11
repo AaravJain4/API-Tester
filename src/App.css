@@ -12,6 +12,31 @@
   overflow: hidden;
 }
 
+.workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workspace > .workbench {
+  flex: 1;
+  min-height: 0;
+}
+
+.sidebar-scrim {
+  position: fixed;
+  inset: 64px 0 0;
+  z-index: 69;
+  padding: 0;
+  border: none;
+  background: rgba(3, 7, 5, 0.56);
+  backdrop-filter: blur(2px);
+  animation: overlayIn 140ms ease both;
+}
+
 .workbench {
   display: flex;
   flex-direction: column;

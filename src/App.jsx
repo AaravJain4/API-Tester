@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import Header from './components/Header';
 import Sidebar from './components/Sidebar';
+import RequestTabBar from './components/RequestTabBar';
 import RequestTabs from './components/RequestTabs';
 import ResponseViewer from './components/ResponseViewer';
 import SidePanel from './components/SidePanel';
@@ -19,7 +20,7 @@ import {
 } from './hooks';
 import { buildAuthHeaders } from './hooks/useAuth';
 import { HTTP_METHODS } from './utils/constants';
-import { buildUrl, isTypingTarget } from './utils/helpers';
+import { buildUrl, isTypingTarget, uniqueId } from './utils/helpers';
 import { runPreRequestScript, runTests, sendApiRequest } from './services/apiService';
 import { generateCode } from './utils/codeGenerator';
 import { isCurlCommand, parseCurl } from './utils/curlParser';
@@ -27,6 +28,12 @@ import { isCurlCommand, parseCurl } from './utils/curlParser';
 const EMPTY_ROW = () => ({ key: '', value: '', enabled: true });
 const EMPTY_FORM_ROW = () => ({ key: '', value: '', type: 'text', file: null, enabled: true });
 const BODY_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
+const SIDEBAR_BREAKPOINT = 980;
+
+const wideViewport = () =>
+  typeof window === 'undefined' ? true : window.innerWidth > SIDEBAR_BREAKPOINT;
+const compactViewport = () =>
+  typeof window === 'undefined' ? false : window.innerWidth <= SIDEBAR_BREAKPOINT;
 
 const blankRequest = (overrides = {}) => ({
   method: 'GET',
@@ -39,6 +46,87 @@ const blankRequest = (overrides = {}) => ({
   ...overrides,
 });
 
+const blankAuth = () => ({
+  authType: 'none',
+  bearerToken: '',
+  basicUsername: '',
+  basicPassword: '',
+  apiKeyHeader: 'X-API-Key',
+  apiKeyValue: '',
+});
+
+// Saved requests store auth fields at the top level; pasted cURL commands keep
+// them under `auth`. Accept either shape.
+const authFromRequest = (source = {}) => {
+  const nested = source.auth || {};
+  return {
+    authType: source.authType || nested.authType || 'none',
+    bearerToken: source.bearerToken || nested.bearerToken || '',
+    basicUsername: source.basicUsername || nested.basicUsername || '',
+    basicPassword: source.basicPassword || nested.basicPassword || '',
+    apiKeyHeader: source.apiKeyHeader || nested.apiKeyHeader || 'X-API-Key',
+    apiKeyValue: source.apiKeyValue || nested.apiKeyValue || '',
+  };
+};
+
+const requestFromSaved = (saved = {}) => ({
+  method: saved.method || 'GET',
+  url: saved.url || '',
+  params: Array.isArray(saved.params) ? saved.params : [EMPTY_ROW()],
+  headers: Array.isArray(saved.headers) ? saved.headers : [EMPTY_ROW()],
+  body: saved.body || '',
+  bodyType: saved.bodyType || 'json',
+  formParams: Array.isArray(saved.formParams) ? saved.formParams : [EMPTY_FORM_ROW()],
+});
+
+const titleFromRequest = (data = {}) => {
+  if (data.savedRequestName) return data.savedRequestName;
+
+  const url = String(data.request?.url || '').trim();
+  if (!url) return 'New request';
+
+  const label = url
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+    .split('?')[0]
+    .replace(/\/$/, '');
+
+  return label.length > 44 ? `${label.slice(0, 44)}…` : label;
+};
+
+const findSavedRequest = (collections, requestId) => {
+  if (!requestId) return null;
+
+  for (const collection of collections) {
+    const direct = (collection.requests || []).find((item) => item.id === requestId);
+    if (direct) return { collection, folder: null, request: direct };
+
+    for (const folder of collection.folders || []) {
+      const nested = (folder.requests || []).find((item) => item.id === requestId);
+      if (nested) return { collection, folder, request: nested };
+    }
+  }
+
+  return null;
+};
+
+const createTab = (requestData, authData = blankAuth(), overrides = {}) => ({
+  id: uniqueId(),
+  title: 'New request',
+  savedRequestId: null,
+  savedRequestName: '',
+  collectionId: null,
+  folderId: null,
+  request: requestData || blankRequest(),
+  auth: authData || blankAuth(),
+  preRequestScript: '',
+  testScript: '',
+  response: null,
+  testResults: [],
+  loading: false,
+  editorTab: 'params',
+  ...overrides,
+});
+
 function App() {
   // Navigation / overlay state
   const [activeTab, setActiveTab] = useState('params');
@@ -47,9 +135,8 @@ function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [curlModalOpen, setCurlModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [showSidebar, setShowSidebar] = useState(() =>
-    typeof window === 'undefined' ? true : window.innerWidth > 980
-  );
+  const [showSidebar, setShowSidebar] = useState(wideViewport);
+  const [isCompact, setIsCompact] = useState(compactViewport);
 
   // Save flow
   const [showSaveModal, setShowSaveModal] = useState(false);
@@ -64,6 +151,12 @@ function App() {
   const [preRequestScript, setPreRequestScript] = useState('');
   const [testScript, setTestScript] = useState('');
 
+  // Open request tabs. The live hooks above always reflect the active tab; each
+  // tab keeps a snapshot so switching back restores its own edits and response.
+  const [requestTabs, setRequestTabs] = useState(() => [createTab(blankRequest(), blankAuth())]);
+  const [activeRequestTabId, setActiveRequestTabId] = useState(() => requestTabs[0].id);
+  const activeRequestTabIdRef = useRef(requestTabs[0].id);
+
   // Toast
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
@@ -73,7 +166,7 @@ function App() {
   const collections = useCollections();
   const environment = useEnvironment();
   const history = useHistory();
-  const { settings, updateSetting, resetSettings } = useSettings();
+  const { settings, updateSetting } = useSettings();
 
   const notify = useCallback((message, tone = 'info') => {
     clearTimeout(toastTimer.current);
@@ -83,13 +176,157 @@ function App() {
 
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-  const bodyCapable = BODY_METHODS.includes(request.method);
+  // Open the collections rail on desktop and tuck it away on narrow screens.
+  // Resizing across the breakpoint flips it automatically; staying on the same
+  // side keeps whatever the user chose.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    let wasWide = wideViewport();
+
+    const handleResize = () => {
+      const wide = wideViewport();
+      setIsCompact(!wide);
+
+      if (wide !== wasWide) {
+        wasWide = wide;
+        setShowSidebar(wide);
+      }
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   useEffect(() => {
-    if (!bodyCapable && activeTab === 'body') setActiveTab('params');
-  }, [bodyCapable, activeTab]);
+    activeRequestTabIdRef.current = activeRequestTabId;
+  }, [activeRequestTabId]);
+
+  // Update one tab's snapshot. Live editor state is only touched when that tab
+  // is still active, so late responses never leak into another tab.
+  const patchTab = (tabId, patch) => {
+    setRequestTabs((previous) =>
+      previous.map((tab) => (tab.id === tabId ? { ...tab, ...patch } : tab))
+    );
+
+    if (tabId !== activeRequestTabIdRef.current) return;
+    if ('response' in patch) setResponse(patch.response);
+    if ('testResults' in patch) setTestResults(patch.testResults);
+    if ('loading' in patch) setLoading(patch.loading);
+  };
+
+  const captureActiveTab = () => {
+    const tabId = activeRequestTabIdRef.current;
+    const data = {
+      request: request.getRequestData(),
+      auth: auth.getAuthData(),
+      preRequestScript,
+      testScript,
+      response,
+      testResults,
+      loading,
+      editorTab: activeTab,
+      savedRequestId: collections.selectedRequest?.id || null,
+      savedRequestName: collections.selectedRequest?.name || '',
+      collectionId: collections.selectedCollection?.id || null,
+      folderId: collections.selectedFolder?.id || null,
+    };
+
+    data.title = titleFromRequest(data);
+    setRequestTabs((previous) =>
+      previous.map((tab) => (tab.id === tabId ? { ...tab, ...data } : tab))
+    );
+    return data;
+  };
+
+  const loadTab = (tab) => {
+    if (!tab) return;
+
+    const located = findSavedRequest(collections.collections, tab.savedRequestId);
+    const collection =
+      located?.collection ||
+      collections.collections.find((item) => item.id === tab.collectionId) ||
+      null;
+    const folder =
+      located?.folder ||
+      (collection?.folders || []).find((item) => item.id === tab.folderId) ||
+      null;
+
+    request.loadRequest(tab.request);
+    auth.loadAuth(tab.auth);
+    setPreRequestScript(tab.preRequestScript || '');
+    setTestScript(tab.testScript || '');
+    setResponse(tab.response ?? null);
+    setTestResults(tab.testResults || []);
+    setLoading(Boolean(tab.loading));
+    setActiveTab(tab.editorTab || 'params');
+    collections.setSelectedCollection(collection);
+    collections.setSelectedFolder(folder);
+    collections.setSelectedRequest(located?.request || null);
+
+    activeRequestTabIdRef.current = tab.id;
+    setActiveRequestTabId(tab.id);
+  };
+
+  const switchRequestTab = (tabId) => {
+    if (!tabId || tabId === activeRequestTabIdRef.current) return;
+
+    const target = requestTabs.find((tab) => tab.id === tabId);
+    if (!target) return;
+
+    captureActiveTab();
+    loadTab(target);
+  };
+
+  const closeRequestTab = (tabId) => {
+    const index = requestTabs.findIndex((tab) => tab.id === tabId);
+    if (index === -1) return;
+
+    // Keep one tab open at all times, like Postman. Closing the last one resets
+    // it to a fresh request instead of leaving an empty workspace.
+    if (requestTabs.length === 1) {
+      const tab = createTab(blankRequest(), blankAuth(), { id: tabId });
+      setRequestTabs([tab]);
+      loadTab(tab);
+      return;
+    }
+
+    const remaining = requestTabs.filter((tab) => tab.id !== tabId);
+    setRequestTabs(remaining);
+
+    if (tabId === activeRequestTabIdRef.current) {
+      loadTab(remaining[Math.min(index, remaining.length - 1)]);
+    }
+  };
+
+  const editorIsBlank = () => {
+    const data = request.getRequestData();
+    const hasRowContent = (rows = []) =>
+      rows.some((row) => String(row.key || '').trim() || String(row.value || '').trim());
+
+    return (
+      !response &&
+      testResults.length === 0 &&
+      !preRequestScript.trim() &&
+      !testScript.trim() &&
+      !collections.selectedRequest &&
+      auth.authType === 'none' &&
+      data.method === 'GET' &&
+      !data.url.trim() &&
+      !data.body.trim() &&
+      !hasRowContent(data.params) &&
+      !hasRowContent(data.headers) &&
+      !hasRowContent(data.formParams)
+    );
+  };
+
+  const bodyCapable = BODY_METHODS.includes(request.method);
+
+  // Methods without a body keep showing Params even if the previous tab was
+  // Body; deriving it avoids an extra state update in an effect.
+  const editorTab = !bodyCapable && activeTab === 'body' ? 'params' : activeTab;
 
   const sendRequest = async (overrides = {}) => {
+    const tabId = activeRequestTabIdRef.current;
     const snapshot = {
       method: overrides.method || request.method,
       url: overrides.url ?? request.url,
@@ -110,9 +347,7 @@ function App() {
       return;
     }
 
-    setLoading(true);
-    setResponse(null);
-    setTestResults([]);
+    patchTab(tabId, { loading: true, response: null, testResults: [] });
 
     try {
       if (snapshot.preRequestScript.trim()) {
@@ -137,15 +372,12 @@ function App() {
         authHeaders: buildAuthHeaders(snapshot.authData, environment.replaceEnvVars),
         replaceEnvVars: environment.replaceEnvVars,
         proxyUrl: settings.proxyUrl,
-        useProxy: settings.useProxy,
         followRedirects: settings.followRedirects,
-        fallbackToDirect: settings.fallbackToDirect,
+        ignoreSslErrors: settings.ignoreSslErrors,
       });
 
-      setResponse(responseData);
-
       const results = runTests(responseData, snapshot.testScript);
-      setTestResults(results);
+      patchTab(tabId, { response: responseData, testResults: results, loading: false });
 
       history.addToHistory({
         method: snapshot.method,
@@ -163,13 +395,15 @@ function App() {
         results.length && results.some((result) => !result.passed) ? 'warn' : 'success'
       );
     } catch (error) {
-      setResponse({
+      const errorResponse = {
         error: true,
         message: error.message,
         timestamp: new Date().toISOString(),
         requestMethod: snapshot.method,
         requestUrl: finalUrl,
-      });
+      };
+
+      patchTab(tabId, { response: errorResponse, testResults: [], loading: false });
       history.addToHistory({
         method: snapshot.method,
         url: finalUrl,
@@ -178,24 +412,35 @@ function App() {
         duration: null,
       });
       notify(error.message, 'error');
-    } finally {
-      setLoading(false);
     }
   };
 
   const applyCurl = (parsed, { send = false } = {}) => {
-    request.loadRequest(parsed);
-    auth.loadAuth(parsed.auth);
-    setPreRequestScript('');
-    setTestScript('');
-    setResponse(null);
-    setTestResults([]);
-    setActiveTab('params');
-    collections.setSelectedRequest(null);
+    const requestData = requestFromSaved(parsed);
+    const authData = authFromRequest(parsed);
+    const title = titleFromRequest({ request: requestData });
+    const reuseBlankTab = editorIsBlank();
+
+    let tab;
+    if (reuseBlankTab) {
+      tab = createTab(requestData, authData, {
+        id: activeRequestTabIdRef.current,
+        title,
+      });
+      setRequestTabs((previous) =>
+        previous.map((item) => (item.id === tab.id ? tab : item))
+      );
+    } else {
+      tab = createTab(requestData, authData, { title });
+      captureActiveTab();
+      setRequestTabs((previous) => [...previous, tab]);
+    }
+
+    loadTab(tab);
     notify(`cURL parsed · ${parsed.method} ${parsed.url || ''}`.trim(), 'success');
 
     if (send) {
-      sendRequest({ ...parsed, preRequestScript: '', testScript: '' });
+      sendRequest({ ...requestData, auth: authData, preRequestScript: '', testScript: '' });
     }
   };
 
@@ -243,53 +488,84 @@ function App() {
       bodyType: example.bodyType || 'json',
     });
 
-    request.loadRequest(payload);
-    auth.resetAuth();
-    setPreRequestScript('');
-    setTestScript('');
-    setResponse(null);
-    setTestResults([]);
-    collections.setSelectedRequest(null);
-    sendRequest({ ...payload, auth: { authType: 'none' }, preRequestScript: '', testScript: '' });
+    const tab = createTab(payload, blankAuth(), {
+      title: titleFromRequest({ request: payload }),
+    });
+
+    captureActiveTab();
+    setRequestTabs((previous) => [...previous, tab]);
+    loadTab(tab);
+    sendRequest({ ...payload, auth: blankAuth(), preRequestScript: '', testScript: '' });
   };
 
-  const handleLoadRequest = (savedRequest) => {
-    request.loadRequest(savedRequest);
-    auth.loadAuth(savedRequest);
-    setPreRequestScript(savedRequest.preRequestScript || '');
-    setTestScript(savedRequest.testScript || '');
-    setResponse(null);
-    setTestResults([]);
-    setActiveTab('params');
+  const handleLoadRequest = (savedRequest, context = {}) => {
+    if (!savedRequest) return;
+
+    // Reuse an already-open tab for the same saved request instead of stacking
+    // duplicates of the same collection entry.
+    const existing = requestTabs.find((tab) => tab.savedRequestId === savedRequest.id);
+    if (existing) {
+      switchRequestTab(existing.id);
+      return;
+    }
+
+    const collection = context.collection || collections.selectedCollection || null;
+    const folder = context.folder ?? collections.selectedFolder ?? null;
+
+    const tab = createTab(requestFromSaved(savedRequest), authFromRequest(savedRequest), {
+      title: savedRequest.name || 'Untitled request',
+      savedRequestId: savedRequest.id,
+      savedRequestName: savedRequest.name || '',
+      collectionId: collection?.id || null,
+      folderId: folder?.id || null,
+      preRequestScript: savedRequest.preRequestScript || '',
+      testScript: savedRequest.testScript || '',
+    });
+
+    captureActiveTab();
+    setRequestTabs((previous) => [...previous, tab]);
+    loadTab(tab);
   };
 
   const handlePaletteRequest = (collection, folder, savedRequest) => {
-    collections.setSelectedCollection(collection);
-    collections.setSelectedFolder(folder);
-    collections.setSelectedRequest(savedRequest);
-    handleLoadRequest(savedRequest);
+    handleLoadRequest(savedRequest, { collection, folder });
   };
 
   const handleNewRequest = () => {
-    request.resetRequest();
-    auth.resetAuth();
-    setPreRequestScript('');
-    setTestScript('');
-    setResponse(null);
-    setTestResults([]);
-    setActiveTab('params');
-    collections.setSelectedRequest(null);
-    notify('New request ready', 'info');
+    const tab = createTab(blankRequest(), blankAuth());
+
+    captureActiveTab();
+    setRequestTabs((previous) => [...previous, tab]);
+    loadTab(tab);
+    notify('New request tab ready', 'info');
   };
 
   const handleLoadHistory = (item) => {
-    request.setMethod(item.method || 'GET');
+    const method = item.method || 'GET';
+    request.setMethod(method);
     request.setUrl(item.url || '');
     setResponse(null);
     setTestResults([]);
     collections.setSelectedRequest(null);
     setSidePanel(null);
-    notify(`Loaded ${item.method || 'GET'} from history`, 'info');
+
+    const tabId = activeRequestTabIdRef.current;
+    setRequestTabs((previous) =>
+      previous.map((tab) =>
+        tab.id === tabId
+          ? {
+              ...tab,
+              response: null,
+              testResults: [],
+              loading: false,
+              savedRequestId: null,
+              savedRequestName: '',
+              title: titleFromRequest({ request: { ...tab.request, method, url: item.url || '' } }),
+            }
+          : tab
+      )
+    );
+    notify(`Loaded ${method} from history`, 'info');
   };
 
   const openSaveModal = () => {
@@ -328,6 +604,20 @@ function App() {
         requestData
       );
       collections.setSelectedRequest({ ...collections.selectedRequest, ...requestData });
+      setRequestTabs((previous) =>
+        previous.map((tab) =>
+          tab.id === activeRequestTabIdRef.current
+            ? {
+                ...tab,
+                savedRequestId: collections.selectedRequest.id,
+                savedRequestName: name,
+                title: name,
+                collectionId,
+                folderId,
+              }
+            : tab
+        )
+      );
       notify(`Updated “${name}”`, 'success');
       setShowSaveModal(false);
       return;
@@ -351,13 +641,26 @@ function App() {
     collections.setSelectedCollection(targetCollection);
     collections.setSelectedFolder(targetFolder);
     collections.setSelectedRequest(saved);
+    setRequestTabs((previous) =>
+      previous.map((tab) =>
+        tab.id === activeRequestTabIdRef.current
+          ? {
+              ...tab,
+              savedRequestId: saved.id,
+              savedRequestName: saved.name,
+              title: saved.name,
+              collectionId: targetCollection.id,
+              folderId,
+            }
+          : tab
+      )
+    );
     notify(`Saved “${name}”`, 'success');
     setShowSaveModal(false);
   };
 
   // Central keyboard shortcuts
   const stateRef = useRef({});
-  stateRef.current = { sendRequest, openSaveModal, handleNewRequest, tabs: [] };
 
   const tabs = useMemo(() => {
     const list = [
@@ -413,7 +716,16 @@ function App() {
     testScript,
   ]);
 
-  stateRef.current.tabs = tabs;
+  useEffect(() => {
+    stateRef.current = {
+      sendRequest,
+      openSaveModal,
+      handleNewRequest,
+      switchRequestTab,
+      requestTabs,
+      tabs,
+    };
+  });
 
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -440,10 +752,10 @@ function App() {
         event.preventDefault();
         setCurlModalOpen(true);
       } else if (event.altKey && /^[1-9]$/.test(event.key)) {
-        const tab = current.tabs[Number(event.key) - 1];
+        const tab = current.requestTabs[Number(event.key) - 1];
         if (tab) {
           event.preventDefault();
-          setActiveTab(tab.id);
+          current.switchRequestTab(tab.id);
         }
       } else if (event.key === '?' && !mod && !isTypingTarget(event.target)) {
         event.preventDefault();
@@ -472,29 +784,35 @@ function App() {
     language: codeLanguage,
   });
 
+  const activeRequestTitle = titleFromRequest({
+    request: request.getRequestData(),
+    savedRequestName: collections.selectedRequest?.name || '',
+  });
+
+  const requestTabBarItems = requestTabs.map((tab) =>
+    tab.id === activeRequestTabId
+      ? { id: tab.id, method: request.method, title: activeRequestTitle }
+      : {
+          id: tab.id,
+          method: tab.request?.method || 'GET',
+          title: tab.title || 'New request',
+        }
+  );
+
   const paletteActions = [
     {
       id: 'action-new',
       label: 'New request',
-      hint: 'Reset the editor and start clean',
+      hint: 'Open a new request tab',
       icon: 'plus',
       group: 'Actions',
       shortcut: 'Ctrl N',
       run: handleNewRequest,
     },
     {
-      id: 'action-curl',
-      label: 'Import cURL command',
-      hint: 'Autofill method, URL, headers and body',
-      icon: 'terminal',
-      group: 'Actions',
-      shortcut: 'Ctrl ⇧ C',
-      run: () => setCurlModalOpen(true),
-    },
-    {
       id: 'action-env',
-      label: settings.useProxy ? 'Environment & proxy' : 'Environment variables',
-      hint: 'Variables and request routing',
+      label: 'Environment variables',
+      hint: 'Variables and request behavior',
       icon: 'braces',
       group: 'Actions',
       run: () => setSidePanel('env'),
@@ -506,19 +824,6 @@ function App() {
       icon: 'history',
       group: 'Actions',
       run: () => setSidePanel('history'),
-    },
-    {
-      id: 'action-routing',
-      label: settings.useProxy ? 'Switch to direct mode' : 'Switch to proxy mode',
-      hint: settings.useProxy
-        ? 'Bypass the worker and let the browser call the API'
-        : 'Route requests through the local worker',
-      icon: 'wifi',
-      group: 'Actions',
-      run: () => {
-        updateSetting('useProxy', !settings.useProxy);
-        notify(settings.useProxy ? 'Direct mode enabled' : 'Proxy mode enabled', 'info');
-      },
     },
     {
       id: 'action-save',
@@ -542,9 +847,8 @@ function App() {
     <div className="app">
       <Header
         envCount={environment.activeCount}
-        proxyOn={settings.useProxy}
-        selectedName={collections.selectedRequest?.name}
-        selectedMethod={collections.selectedRequest?.method || request.method}
+        selectedName={activeRequestTitle}
+        selectedMethod={request.method}
         onOpenEnv={() => setSidePanel('env')}
         onOpenHistory={() => setSidePanel('history')}
         onOpenCurl={() => setCurlModalOpen(true)}
@@ -554,6 +858,15 @@ function App() {
       />
 
       <div className="app-body">
+        {showSidebar && isCompact && (
+          <button
+            type="button"
+            className="sidebar-scrim"
+            aria-label="Close collections"
+            onClick={() => setShowSidebar(false)}
+          />
+        )}
+
         {showSidebar && (
           <Sidebar
             collections={collections.collections}
@@ -576,157 +889,166 @@ function App() {
             onNewRequest={handleNewRequest}
             importCollection={collections.importCollection}
             exportCollection={collections.exportCollection}
-            onImportCurl={() => setCurlModalOpen(true)}
             onNotify={notify}
             onCloseMobile={() => {
-              if (window.innerWidth <= 980) setShowSidebar(false);
+              if (isCompact) setShowSidebar(false);
             }}
           />
         )}
 
-        <main className="workbench">
-          <section className="request-pane pane">
-            <div className="pane-head request-head">
-              <div className="request-head-copy">
-                <span className="eyebrow">REQUEST</span>
-                <h2>{collections.selectedRequest?.name || 'Untitled request'}</h2>
-                <span className="request-location">
-                  {selectedCollection ? selectedCollection.name : 'No collection'}
-                  {collections.selectedFolder ? ` / ${collections.selectedFolder.name}` : ''}
-                </span>
+        <div className="workspace">
+          <RequestTabBar
+            tabs={requestTabBarItems}
+            activeId={activeRequestTabId}
+            onSelect={switchRequestTab}
+            onClose={closeRequestTab}
+            onNew={handleNewRequest}
+          />
+
+          <main className="workbench">
+            <section className="request-pane pane">
+              <div className="pane-head request-head">
+                <div className="request-head-copy">
+                  <span className="eyebrow">REQUEST</span>
+                  <h2>{activeRequestTitle}</h2>
+                  <span className="request-location">
+                    {selectedCollection ? selectedCollection.name : 'No collection'}
+                    {collections.selectedFolder ? ` / ${collections.selectedFolder.name}` : ''}
+                  </span>
+                </div>
+
+                <div className="request-head-actions">
+                  <span className={`save-state ${collections.selectedRequest ? 'is-saved' : ''}`}>
+                    <span className="save-state-dot" />
+                    {collections.selectedRequest ? 'SAVED LOCALLY' : 'UNSAVED'}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={openSaveModal}
+                    disabled={!request.url.trim()}
+                  >
+                    <Icon name="save" size={14} /> Save
+                  </button>
+                </div>
               </div>
 
-              <div className="request-head-actions">
-                <span className={`save-state ${collections.selectedRequest ? 'is-saved' : ''}`}>
-                  <span className="save-state-dot" />
-                  {collections.selectedRequest ? 'SAVED LOCALLY' : 'UNSAVED'}
-                </span>
+              <div className="request-bar">
+                <select
+                  className="select method-select"
+                  value={request.method}
+                  onChange={(event) => request.setMethod(event.target.value)}
+                  aria-label="HTTP method"
+                >
+                  {HTTP_METHODS.map((method) => (
+                    <option key={method} value={method}>
+                      {method}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="url-shell">
+                  <Icon name="link" size={15} className="url-icon" />
+                  <input
+                    type="text"
+                    className="input url-input"
+                    placeholder="Enter a URL or paste a cURL command…"
+                    value={request.url}
+                    onChange={handleUrlChange}
+                    onPaste={handleUrlPaste}
+                    onBlur={handleUrlBlur}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') sendRequest();
+                    }}
+                    spellCheck={false}
+                    aria-label="Request URL"
+                  />
+                </div>
+
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={openSaveModal}
-                  disabled={!request.url.trim()}
+                  className={`btn btn-primary send-btn ${loading ? 'is-loading' : ''}`}
+                  onClick={() => sendRequest()}
+                  disabled={!request.url.trim() || loading}
+                  aria-busy={loading}
                 >
-                  <Icon name="save" size={14} /> Save
-                </button>
-              </div>
-            </div>
-
-            <div className="request-bar">
-              <select
-                className="select method-select"
-                value={request.method}
-                onChange={(event) => request.setMethod(event.target.value)}
-                aria-label="HTTP method"
-              >
-                {HTTP_METHODS.map((method) => (
-                  <option key={method} value={method}>
-                    {method}
-                  </option>
-                ))}
-              </select>
-
-              <div className="url-shell">
-                <Icon name="link" size={15} className="url-icon" />
-                <input
-                  type="text"
-                  className="input url-input"
-                  placeholder="Enter a URL or paste a cURL command…"
-                  value={request.url}
-                  onChange={handleUrlChange}
-                  onPaste={handleUrlPaste}
-                  onBlur={handleUrlBlur}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') sendRequest();
-                  }}
-                  spellCheck={false}
-                  aria-label="Request URL"
-                />
-              </div>
-
-              <button
-                type="button"
-                className={`btn btn-primary send-btn ${loading ? 'is-loading' : ''}`}
-                onClick={() => sendRequest()}
-                disabled={!request.url.trim() || loading}
-                aria-busy={loading}
-              >
-                {loading ? (
-                  <>
-                    <span className="send-spinner" />
-                    Sending
-                  </>
-                ) : (
-                  <>
-                    <Icon name="send" size={15} strokeWidth={2.2} />
-                    Send
-                  </>
-                )}
-              </button>
-            </div>
-
-            <nav className="request-tabs" aria-label="Request editor">
-              {tabs.map((tab) => (
-                <button
-                  type="button"
-                  key={tab.id}
-                  className={`request-tab ${activeTab === tab.id ? 'is-active' : ''}`}
-                  onClick={() => setActiveTab(tab.id)}
-                  aria-selected={activeTab === tab.id}
-                  role="tab"
-                >
-                  <span>{tab.label}</span>
-                  {tab.meta !== '' && tab.meta !== undefined && (
-                    <span className={`tab-count ${tab.accent ? 'is-accent' : ''}`}>{tab.meta}</span>
+                  {loading ? (
+                    <>
+                      <span className="send-spinner" />
+                      Sending
+                    </>
+                  ) : (
+                    <>
+                      <Icon name="send" size={15} strokeWidth={2.2} />
+                      Send
+                    </>
                   )}
                 </button>
-              ))}
-            </nav>
-
-            <RequestTabs
-              activeTab={activeTab}
-              request={request}
-              auth={auth}
-              preRequestScript={preRequestScript}
-              setPreRequestScript={setPreRequestScript}
-              testScript={testScript}
-              setTestScript={setTestScript}
-              codeLanguage={codeLanguage}
-              setCodeLanguage={setCodeLanguage}
-              generatedCode={generatedCode}
-              onNotify={notify}
-            />
-          </section>
-
-          {loading && !response ? (
-            <section className="response-pane pane response-loading-pane" aria-busy="true">
-              <div className="pane-head">
-                <div>
-                  <span className="eyebrow">RESPONSE</span>
-                  <h2>Awaiting the wire</h2>
-                </div>
-                <span className="mini-readout">IN FLIGHT</span>
               </div>
-              <div className="response-loading">
-                <span className="signal-loader" aria-hidden="true">
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                </span>
-                <p>Sending {request.method} request…</p>
-                <span>{settings.useProxy ? 'routing through the proxy worker' : 'calling the API directly'}</span>
-              </div>
+
+              <nav className="request-tabs" aria-label="Request editor">
+                {tabs.map((tab) => (
+                  <button
+                    type="button"
+                    key={tab.id}
+                    className={`request-tab ${editorTab === tab.id ? 'is-active' : ''}`}
+                    onClick={() => setActiveTab(tab.id)}
+                    aria-selected={editorTab === tab.id}
+                    role="tab"
+                  >
+                    <span>{tab.label}</span>
+                    {tab.meta !== '' && tab.meta !== undefined && (
+                      <span className={`tab-count ${tab.accent ? 'is-accent' : ''}`}>{tab.meta}</span>
+                    )}
+                  </button>
+                ))}
+              </nav>
+
+              <RequestTabs
+                activeTab={editorTab}
+                request={request}
+                auth={auth}
+                preRequestScript={preRequestScript}
+                setPreRequestScript={setPreRequestScript}
+                testScript={testScript}
+                setTestScript={setTestScript}
+                codeLanguage={codeLanguage}
+                setCodeLanguage={setCodeLanguage}
+                generatedCode={generatedCode}
+                onNotify={notify}
+              />
             </section>
-          ) : (
-            <ResponseViewer
-              response={response}
-              testResults={testResults}
-              onTryExample={handleTryExample}
-              onNotify={notify}
-            />
-          )}
-        </main>
+
+            {loading && !response ? (
+              <section className="response-pane pane response-loading-pane" aria-busy="true">
+                <div className="pane-head">
+                  <div>
+                    <span className="eyebrow">RESPONSE</span>
+                    <h2>Awaiting the wire</h2>
+                  </div>
+                  <span className="mini-readout">IN FLIGHT</span>
+                </div>
+                <div className="response-loading">
+                  <span className="signal-loader" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <p>Sending {request.method} request…</p>
+                  <span>awaiting response headers</span>
+                </div>
+              </section>
+            ) : (
+              <ResponseViewer
+                response={response}
+                testResults={testResults}
+                onTryExample={handleTryExample}
+                onNotify={notify}
+              />
+            )}
+          </main>
+        </div>
       </div>
 
       <SidePanel
@@ -735,7 +1057,6 @@ function App() {
         environment={environment}
         settings={settings}
         updateSetting={updateSetting}
-        resetSettings={resetSettings}
         history={history.history}
         onLoadHistory={handleLoadHistory}
         onClearHistory={history.clearHistory}

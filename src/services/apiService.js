@@ -17,6 +17,10 @@ const TEXTUAL_CONTENT_TYPES = [
 export const DEFAULT_PROXY_URL =
   import.meta.env?.VITE_PROXY_URL || 'http://127.0.0.1:8787/proxy';
 
+// Started automatically by the dev server. Unlike the Worker, this Node relay
+// can accept an untrusted certificate, so it is tried first in development.
+const LOCAL_RELAY_URL = 'http://127.0.0.1:8788/proxy';
+
 // HTTP header values must be Latin-1, so the target URL has to be serialized
 // (percent-encoding non-ASCII characters) before it is placed in x-proxy-url.
 const serializeTargetUrl = (value) => {
@@ -118,6 +122,9 @@ const isCloudflareTlsError = (response) =>
   (response.headers.get('server') || '').toLowerCase().includes('cloudflare') &&
   (response.headers.get('content-type') || '').includes('text/html');
 
+const TLS_ERROR_PATTERN =
+  /certificate|tls|ssl|handshake|self[-\s]?signed|unable to verify|cert_/i;
+
 const readProxyError = async (response) => {
   let payload = null;
   try {
@@ -186,9 +193,8 @@ export const sendApiRequest = async ({
   authHeaders = {},
   replaceEnvVars = (value) => value,
   proxyUrl = DEFAULT_PROXY_URL,
-  useProxy = true,
   followRedirects = true,
-  fallbackToDirect = true,
+  ignoreSslErrors = true,
 }) => {
   const normalizedMethod = String(method || 'GET').toUpperCase();
   const resolvedHeaders = resolveHeaders(headers, authHeaders, replaceEnvVars);
@@ -210,6 +216,7 @@ export const sendApiRequest = async ({
   proxyHeaders.set('x-proxy-url', serializeTargetUrl(url));
   proxyHeaders.set('x-proxy-direct', '1');
   proxyHeaders.set('x-follow-redirects', followRedirects ? 'true' : 'false');
+  proxyHeaders.set('x-proxy-ignore-tls', ignoreSslErrors ? '1' : '0');
   if (bodyInfo.isFormData) proxyHeaders.delete('content-type');
 
   const directInit = {
@@ -221,82 +228,115 @@ export const sendApiRequest = async ({
   };
 
   const startedAt = performance.now();
+  const canRetry = !(bodyInfo.body instanceof ReadableStream);
+
+  // Try the local Node relay first: in development it is started by Vite, and
+  // in production a user can run it locally to get true certificate bypass.
+  // The build-time Worker relay and the browser are the remaining hops.
+  const relayUrls = [LOCAL_RELAY_URL];
+  const configuredRelay = normalizeProxyUrl(proxyUrl);
+  if (configuredRelay && !relayUrls.includes(configuredRelay)) {
+    relayUrls.push(configuredRelay);
+  }
+
+  let host = url;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    // Keep the raw URL in the message.
+  }
+
+  const directRequest = () => fetch(url, directInit);
+  const directFailure = () =>
+    `We couldn't reach ${host} from this browser. The API may be offline, blocking cross-origin requests, or using a certificate your browser does not trust.`;
+
   let response = null;
-  let via = useProxy ? 'proxy' : 'direct';
+  let via = 'direct';
   let fallbackReason = null;
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'your-app-origin';
 
-  if (useProxy) {
-    const targetProxy = normalizeProxyUrl(proxyUrl) || DEFAULT_PROXY_URL;
-
+  for (const relayUrl of relayUrls) {
     try {
-      response = await fetch(targetProxy, {
+      response = await fetch(relayUrl, {
         method: normalizedMethod,
         headers: proxyHeaders,
         body: bodyInfo.body,
         cache: 'no-store',
       });
+      via = 'proxy';
+      break;
     } catch {
-      if (!fallbackToDirect || bodyInfo.body instanceof ReadableStream) {
-        throw new Error(
-          `Could not reach the proxy at ${targetProxy}. Make sure ${origin} is listed in the worker's ALLOWED_ORIGINS, the endpoint starts with https:// and ends with /proxy, or turn off the proxy in Environment → Network.`
-        );
-      }
-
-      fallbackReason = 'proxy unreachable';
-      try {
-        response = await fetch(url, directInit);
-      } catch {
-        throw new Error(
-          `The proxy at ${targetProxy} failed — usually because ${origin} is missing from the worker's ALLOWED_ORIGINS — and the direct fallback also failed, which means the target API blocks browser CORS. Add ${origin} to ALLOWED_ORIGINS and redeploy, or turn off "Fallback to direct" in Environment → Network to see the proxy error directly.`
-        );
-      }
-      via = 'direct';
+      // Try the next relay, then the browser.
     }
-  } else {
+  }
+
+  if (!response) {
+    if (!canRetry) throw new Error(directFailure());
+
     try {
-      response = await fetch(url, directInit);
+      response = await directRequest();
+      fallbackReason = 'relay unreachable';
     } catch {
+      throw new Error(directFailure());
+    }
+  }
+
+  const retryDirect = async (reason) => {
+    const previous = response;
+    response = await directRequest();
+    try {
+      await previous.body?.cancel();
+    } catch {
+      // The previous body may already be consumed.
+    }
+    via = 'direct';
+    fallbackReason = reason;
+  };
+
+  // Cloudflare 525/526 means its edge could not validate the origin certificate.
+  if (via === 'proxy' && isCloudflareTlsError(response)) {
+    if (!ignoreSslErrors || !canRetry) {
+      await response.body?.cancel();
       throw new Error(
-        'Direct request failed. The API may not allow browser (CORS) access, the URL may be unreachable, or the network is offline. Turn the proxy on in Environment → Network to bypass CORS.'
+        `${host} has an invalid TLS certificate. Turn on "Ignore SSL certificate errors" in Environment → Network to retry from the browser, or ask the API owner to fix the certificate.`
+      );
+    }
+
+    try {
+      await retryDirect('certificate check failed');
+    } catch {
+      await response.body?.cancel();
+      throw new Error(
+        `${host} has an invalid TLS certificate, and browser access failed too. Ask the API owner to fix the certificate, or check that ${host} allows cross-origin requests.`
       );
     }
   }
 
-  if (useProxy && via === 'proxy' && fallbackToDirect && isCloudflareTlsError(response)) {
-    let host = url;
-    try {
-      host = new URL(url).hostname;
-    } catch {
-      // Keep the raw URL in the message.
-    }
+  if (isCloudflareTlsError(response)) {
+    await response.body?.cancel();
+    throw new Error(
+      `${host} has an invalid TLS certificate (Cloudflare ${response.status}). Ask the API owner to fix the origin certificate.`
+    );
+  }
 
-    const proxyTlsResponse = response;
-    try {
-      response = await fetch(url, directInit);
-      await proxyTlsResponse.body?.cancel();
-      via = 'direct';
-      fallbackReason = 'proxy could not validate upstream TLS';
-    } catch {
-      await proxyTlsResponse.body?.cancel();
-      throw new Error(
-        `The proxy could not validate the TLS certificate of ${host} (Cloudflare 525/526), and the direct fallback also failed. The target's origin certificate is invalid, or ${host} does not allow browser CORS for ${origin}. Fix the certificate or use a different endpoint.`
-      );
-    }
+  if (response.headers.get('x-proxy-error') === 'true') {
+    const message = await readProxyError(response);
+    const isTlsFailure =
+      response.headers.get('x-proxy-tls-error') === 'true' || TLS_ERROR_PATTERN.test(message);
 
-    if (isCloudflareTlsError(response)) {
-      await response.body?.cancel();
-      throw new Error(
-        `${host} returned a Cloudflare ${response.status} SSL error: its origin server has an invalid or expired certificate. Ask the API owner to fix the origin certificate, or use an endpoint with a valid certificate.`
-      );
+    if (via === 'proxy' && ignoreSslErrors && canRetry && isTlsFailure) {
+      try {
+        await retryDirect('certificate check failed');
+      } catch {
+        throw new Error(
+          `${host} has an invalid TLS certificate, and browser access failed too. ${message}`
+        );
+      }
+    } else {
+      throw new Error(message);
     }
   }
 
   const duration = Math.round(performance.now() - startedAt);
-
-  if (response.headers.get('x-proxy-error') === 'true') {
-    throw new Error(await readProxyError(response));
-  }
 
   const parsed = await parseResponse(response);
 

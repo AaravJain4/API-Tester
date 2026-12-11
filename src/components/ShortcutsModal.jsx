@@ -5,7 +5,7 @@ const SHORTCUTS = [
   { keys: ['Ctrl', 'K'], label: 'Open the command palette' },
   { keys: ['Ctrl', 'Enter'], label: 'Send the current request' },
   { keys: ['Ctrl', 'S'], label: 'Save the current request' },
-  { keys: ['Ctrl', 'N'], label: 'Start a new request' },
+  { keys: ['Ctrl', 'N'], label: 'Open a new request tab' },
   { keys: ['Ctrl', 'B'], label: 'Toggle the collections sidebar' },
   { keys: ['Ctrl', 'Shift', 'C'], label: 'Import a cURL command' },
   { keys: ['Alt', '1…6'], label: 'Jump between request tabs' },

@@ -65,7 +65,15 @@ export default {
         }
       }
 
-      return jsonError(handledError.message, handledError.status, corsHeaders, handledError.details);
+      const extraHeaders = handledError.tlsFailure ? { "x-proxy-tls-error": "true" } : {};
+
+      return jsonError(
+        handledError.message,
+        handledError.status,
+        corsHeaders,
+        handledError.details,
+        extraHeaders
+      );
     }
   },
 };

@@ -5,6 +5,7 @@ const PROXY_CONTROL_HEADERS = new Set([
   "x-proxy-url",
   "x-proxy-direct",
   "x-follow-redirects",
+  "x-proxy-ignore-tls",
 ]);
 
 const RECOMPUTED_HEADERS = new Set([

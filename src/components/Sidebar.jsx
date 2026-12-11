@@ -75,7 +75,6 @@ const Sidebar = ({
   onNewRequest,
   importCollection,
   exportCollection,
-  onImportCurl,
   onNotify = () => {},
   onCloseMobile,
 }) => {
@@ -150,7 +149,7 @@ const Sidebar = ({
     if (folder) {
       setCollapsedFolders((previous) => withoutId(previous, folder.id));
     }
-    onLoadRequest(request);
+    onLoadRequest(request, { collection, folder });
     onCloseMobile?.();
   };
 
@@ -256,15 +255,6 @@ const Sidebar = ({
           <button type="button" className="btn btn-primary sidebar-new" onClick={onNewRequest}>
             <Icon name="plus" size={15} strokeWidth={2.4} />
             New request
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            title="Import cURL"
-            aria-label="Import cURL"
-            onClick={onImportCurl}
-          >
-            <Icon name="terminal" />
           </button>
         </div>
 

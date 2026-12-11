@@ -1,6 +1,8 @@
 import { ProxyError } from "./errors.js";
 import { cloneResponseHeaders } from "./headers.js";
 
+const TLS_ERROR_PATTERN = /certificate|tls|ssl|handshake|self[-\s]?signed|unable to verify|cert_/i;
+
 export async function forwardRequest(proxyRequest, config, log) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort("Proxy timeout"), config.timeoutMs);
@@ -38,11 +40,15 @@ export async function forwardRequest(proxyRequest, config, log) {
       throw error;
     }
 
+    const message = error?.message || "Unknown upstream error";
+
     log("error", "Upstream fetch failed", {
-      message: error?.message || "Unknown fetch failure",
+      message,
     });
 
-    throw new ProxyError("Network request failed", 502, error?.message || "Unknown upstream error");
+    const proxyError = new ProxyError("Network request failed", 502, message);
+    proxyError.tlsFailure = TLS_ERROR_PATTERN.test(message);
+    throw proxyError;
   } finally {
     clearTimeout(timeoutId);
   }

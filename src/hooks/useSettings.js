@@ -4,11 +4,18 @@ import { normalizeProxyUrl } from '../utils/helpers';
 
 const STORAGE_KEY = 'signal.settings';
 
+// Older builds shipped with the local worker as the implicit default. Now that
+// routing is automatic, replace that stale value with the build-time endpoint
+// instead of silently pointing every user at localhost.
+const LEGACY_LOCAL_PROXIES = new Set([
+  'http://127.0.0.1:8787/proxy',
+  'http://localhost:8787/proxy',
+]);
+
 const DEFAULTS = {
   proxyUrl: DEFAULT_PROXY_URL,
-  useProxy: true,
   followRedirects: true,
-  fallbackToDirect: true,
+  ignoreSslErrors: true,
 };
 
 const loadSettings = () => {
@@ -18,9 +25,18 @@ const loadSettings = () => {
     if (!saved) return DEFAULTS;
     const parsed = JSON.parse(saved);
     const merged = { ...DEFAULTS, ...parsed };
-    if (typeof merged.proxyUrl === 'string' && merged.proxyUrl.trim()) {
-      merged.proxyUrl = normalizeProxyUrl(merged.proxyUrl);
+
+    // Routing is automatic now, so drop the old manual toggles if a previous
+    // version persisted them.
+    delete merged.useProxy;
+    delete merged.fallbackToDirect;
+
+    merged.proxyUrl = normalizeProxyUrl(merged.proxyUrl) || DEFAULT_PROXY_URL;
+    if (LEGACY_LOCAL_PROXIES.has(merged.proxyUrl)) {
+      merged.proxyUrl = DEFAULT_PROXY_URL;
     }
+    merged.ignoreSslErrors = merged.ignoreSslErrors !== false;
+
     return merged;
   } catch {
     // Ignore corrupt settings storage.

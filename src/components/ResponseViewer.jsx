@@ -109,7 +109,8 @@ const ResponseViewer = ({ response, testResults = [], onTryExample = () => {}, o
   }
 
   if (response.error) {
-    const isProxyHint = /proxy|CORS|fetch|network/i.test(response.message || '');
+    const isNetworkHint =
+      /certificate|ssl|tls|cors|fetch|network|reach|offline|relay/i.test(response.message || '');
     return (
       <section className="response-pane pane">
         <div className="pane-head">
@@ -126,11 +127,11 @@ const ResponseViewer = ({ response, testResults = [], onTryExample = () => {}, o
           </span>
           <div>
             <p className="response-error-message">{response.message}</p>
-            {isProxyHint && (
+            {isNetworkHint && (
               <p className="response-error-help">
-                The proxy lives in <code className="inline-code">api-tester-proxy/</code>. Start it with
-                {' '}<code className="inline-code">npm run dev</code> there, or switch to direct mode in
-                {' '}<strong>Environment → Network</strong>. Direct mode only works for APIs that allow CORS.
+                Check the URL, method and headers first. If the API has an expired or self-signed
+                certificate, enable <strong>Ignore SSL certificate errors</strong> in
+                {' '}<strong>Environment → Network</strong>.
               </p>
             )}
           </div>
@@ -186,10 +187,6 @@ const ResponseViewer = ({ response, testResults = [], onTryExample = () => {}, o
           <span className="metric">
             <Icon name="box" size={13} />
             <strong>{formatBytes(response.size)}</strong>
-          </span>
-          <span className={`metric via-chip ${response.via === 'direct' ? 'is-direct' : ''}`} title={response.fallbackReason || ''}>
-            <Icon name={response.via === 'direct' ? 'globe' : 'plug'} size={13} />
-            {response.via === 'direct' ? 'direct' : 'proxy'}
           </span>
           <div className="metric-actions">
             <button type="button" className="icon-btn" onClick={copyBody} title="Copy response body" aria-label="Copy response body">

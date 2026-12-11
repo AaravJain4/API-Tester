@@ -15,14 +15,13 @@ const TEXTUAL_CONTENT_TYPES = [
 ];
 
 export const DEFAULT_PROXY_URL =
-  import.meta.env?.VITE_PROXY_URL ||
-  // Only fall back to the local `wrangler dev` relay while developing. A
-  // deployed build must never point at a visitor's localhost.
-  (import.meta.env?.DEV ? 'http://127.0.0.1:8787/proxy' : '');
+  import.meta.env?.VITE_PROXY_URL 
+  // ||
+  // (import.meta.env?.DEV ? 'http://127.0.0.1:8787/proxy' : '');
 
 // Started automatically by the dev server. Unlike the Worker, this Node relay
 // can accept an untrusted certificate, so it is tried first in development.
-const LOCAL_RELAY_URL = 'http://127.0.0.1:8788/proxy';
+const LOCAL_RELAY_URL = import.meta.env?.VITE_PROXY_URL 
 
 // HTTP header values must be Latin-1, so the target URL has to be serialized
 // (percent-encoding non-ASCII characters) before it is placed in x-proxy-url.
@@ -124,6 +123,14 @@ const isCloudflareTlsError = (response) =>
   [525, 526].includes(response.status) &&
   (response.headers.get('server') || '').toLowerCase().includes('cloudflare') &&
   (response.headers.get('content-type') || '').includes('text/html');
+
+// A relay that cannot bypass TLS reports the failure either as Cloudflare's
+// 525/526 or as its own error response carrying `x-proxy-tls-error`. Detecting
+// it from headers alone keeps the body intact for the error message.
+const isProxyTlsFailure = (response) =>
+  isCloudflareTlsError(response) ||
+  (response.headers.get('x-proxy-error') === 'true' &&
+    response.headers.get('x-proxy-tls-error') === 'true');
 
 const TLS_ERROR_PATTERN =
   /certificate|tls|ssl|handshake|self[-\s]?signed|unable to verify|cert_/i;
@@ -235,12 +242,22 @@ export const sendApiRequest = async ({
 
   // In development the local Node relay (started by Vite) is tried first so
   // certificate bypass works even when the target blocks CORS. A deployed build
-  // tries the build-time relay first and only falls back to the local relay if
-  // that relay is unreachable — normal traffic never touches localhost.
+  // tries VITE_PROXY_URL first and only falls back to the local relay if that
+  // endpoint is unreachable — normal traffic never touches localhost.
+  //
+  // VITE_PROXY_URL may be a comma-separated list. That lets a deployment keep
+  // the Worker as the fast path and add the TLS-capable Node relay after it:
+  // the Worker serves healthy certificates, and the relay takes over on 526.
   const relayUrls = [];
-  const configuredRelay = normalizeProxyUrl(proxyUrl);
+  const configuredRelays = String(proxyUrl || '')
+    .split(',')
+    .map((entry) => normalizeProxyUrl(entry))
+    .filter(Boolean);
+
   if (import.meta.env?.DEV) relayUrls.push(LOCAL_RELAY_URL);
-  if (configuredRelay) relayUrls.push(configuredRelay);
+  configuredRelays.forEach((relayUrl) => {
+    if (!relayUrls.includes(relayUrl)) relayUrls.push(relayUrl);
+  });
   if (!relayUrls.includes(LOCAL_RELAY_URL)) relayUrls.push(LOCAL_RELAY_URL);
 
   let host = url;
@@ -257,30 +274,64 @@ export const sendApiRequest = async ({
   let response = null;
   let via = 'direct';
   let fallbackReason = null;
+  let relayTlsStatus = null;
 
   for (const relayUrl of relayUrls) {
+    let candidate;
     try {
-      response = await fetch(relayUrl, {
+      candidate = await fetch(relayUrl, {
         method: normalizedMethod,
         headers: proxyHeaders,
         body: bodyInfo.body,
         cache: 'no-store',
       });
-      via = 'proxy';
-      break;
     } catch {
       // Try the next relay, then the browser.
+      continue;
     }
+
+    if (isProxyTlsFailure(candidate)) {
+      relayTlsStatus = candidate.status;
+
+      // A relay without TLS bypass (the Cloudflare Worker) answers 525/526 or a
+      // proxy TLS error. When bypass is enabled, keep looking for a relay that
+      // can complete the handshake rather than settling for this failure.
+      if (ignoreSslErrors && canRetry) {
+        await candidate.body?.cancel();
+        continue;
+      }
+    }
+
+    response = candidate;
+    via = 'proxy';
+    break;
   }
 
   if (!response) {
-    if (!canRetry) throw new Error(directFailure());
+    if (relayTlsStatus) {
+      if (!ignoreSslErrors || !canRetry) {
+        throw new Error(
+          `${host} has an invalid TLS certificate. Turn on "Ignore SSL certificate errors" in Environment → Network to retry from the browser, or ask the API owner to fix the certificate.`
+        );
+      }
 
-    try {
-      response = await directRequest();
-      fallbackReason = 'relay unreachable';
-    } catch {
+      try {
+        response = await directRequest();
+        fallbackReason = 'certificate check failed';
+      } catch {
+        throw new Error(
+          `${host} has an invalid TLS certificate, and browser access failed too. The configured relay cannot bypass certificate checks — add a TLS-capable relay to VITE_PROXY_URL (/proxy on Netlify, or api-tester-proxy/node-relay.mjs) or ask the API owner to fix the certificate.`
+        );
+      }
+    } else if (!canRetry) {
       throw new Error(directFailure());
+    } else {
+      try {
+        response = await directRequest();
+        fallbackReason = 'relay unreachable';
+      } catch {
+        throw new Error(directFailure());
+      }
     }
   }
 
@@ -318,7 +369,7 @@ export const sendApiRequest = async ({
   if (isCloudflareTlsError(response)) {
     await response.body?.cancel();
     throw new Error(
-      `${host} has an invalid TLS certificate (Cloudflare ${response.status}). Ask the API owner to fix the origin certificate.`
+      `${host} has an invalid TLS certificate (Cloudflare ${response.status}). Ask the API owner to fix the origin certificate, or route through a TLS-capable relay (/proxy on Netlify, or api-tester-proxy/node-relay.mjs).`
     );
   }
 

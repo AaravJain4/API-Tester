@@ -93,6 +93,54 @@ Set these in `wrangler.jsonc` under `vars` or with environment-specific values:
 - Redirect handling uses `fetch(..., { redirect })` so the frontend can choose whether redirects are followed or surfaced.
 - Streaming is used by returning `new Response(upstream.body, ...)`, which avoids buffering large responses in Worker memory.
 
+## TLS Bypass (Node Relay)
+
+Cloudflare Workers cannot disable TLS verification, so certificate bypass happens on plain Node:
+
+| Relay | Runs on | Use it for |
+|---|---|---|
+| `netlify/functions/relay.mjs` (repo root) | Netlify Functions | The deployed site — served at `/proxy`, no extra hosting |
+| `node-relay.mjs` (this folder) | Any Node host, Docker, or your machine | Local development, or a separate relay |
+
+Both speak the same protocol as the Worker and accept `x-proxy-ignore-tls: 1`, forwarding the request with `rejectUnauthorized: false`. Origins with an expired or incomplete certificate chain — which Cloudflare reports as `526` — then complete normally.
+
+### Deploying the Node relay
+
+It has no dependencies and reads its configuration from the environment:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `8788` | HTTP port. Setting it also binds `0.0.0.0` |
+| `RELAY_PORT` | `8788` | Overrides `PORT` for local development |
+| `RELAY_HOST` | `127.0.0.1`, or `0.0.0.0` when `PORT` is set | Bind address |
+| `ALLOWED_ORIGINS` | localhost + `https://apitesterpro.netlify.app` | Comma-separated CORS allowlist |
+| `ALLOW_ANY_ORIGIN` | `false` | Development-only wildcard CORS |
+| `BLOCK_PRIVATE_TARGETS` | `false` | Refuse loopback/private/link-local targets. Enable when hosted publicly |
+| `PROXY_ROUTE_PATH` | `/proxy` | Endpoint path |
+| `PROXY_TIMEOUT_MS` | `30000` | Upstream timeout |
+| `MAX_REDIRECTS` | `5` | Redirect limit |
+
+```bash
+# Render / Railway / Fly.io / a VPS
+BLOCK_PRIVATE_TARGETS=true \
+ALLOWED_ORIGINS=https://apitesterpro.netlify.app \
+node api-tester-proxy/node-relay.mjs
+
+# Docker
+docker build -t signal-relay api-tester-proxy
+docker run -p 8788:8788 \
+  -e ALLOWED_ORIGINS=https://apitesterpro.netlify.app \
+  signal-relay
+```
+
+`GET /healthz` returns `{"ok":true,"tlsBypass":true}` for platform health checks. Then point the frontend at it:
+
+```bash
+VITE_PROXY_URL=https://your-relay.example.com/proxy
+```
+
+> The relay is an open proxy for the origins in `ALLOWED_ORIGINS`. Keep that list tight and leave `BLOCK_PRIVATE_TARGETS` on when it is reachable from the internet.
+
 ## React Integration
 
 Set the frontend environment variable:

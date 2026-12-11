@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Local relay for SIGNAL.
+ * TLS-capable relay for SIGNAL.
  *
  * Cloudflare Workers cannot disable TLS verification (fetch and node:https both
  * reject `rejectUnauthorized`), so requests whose target certificate fails
@@ -8,14 +8,20 @@
  * server speaks the same protocol as the Worker relay and, when the client
  * sends `x-proxy-ignore-tls: 1`, accepts an otherwise untrusted certificate.
  *
- * It is started automatically by the dev server (see vite.config.js) and is
- * only meant for local development. In production the Cloudflare Worker relay
- * takes over; CORS-enabled targets still work through the browser fallback.
+ * It is started automatically by the dev server (see vite.config.js). It can
+ * also be hosted (Render, Railway, Fly.io, a VPS, …) and used as the deployed
+ * `VITE_PROXY_URL`: the Worker returns 526 for origins it cannot validate,
+ * whereas this relay completes the request.
+ *
+ * Zero dependencies — deploy it with `node api-tester-proxy/node-relay.mjs`.
  */
 import http from "node:http";
 import https from "node:https";
 
-const PORT = Number.parseInt(process.env.RELAY_PORT || "8788", 10);
+// Hosting platforms inject PORT and expect the process to listen on every
+// interface. Locally we stay on loopback so the relay is never network-exposed.
+const PORT = Number.parseInt(process.env.RELAY_PORT || process.env.PORT || "8788", 10);
+const HOST = process.env.RELAY_HOST || (process.env.PORT ? "0.0.0.0" : "127.0.0.1");
 const ROUTE_PATH = process.env.PROXY_ROUTE_PATH || "/proxy";
 const TIMEOUT_MS = Number.parseInt(process.env.PROXY_TIMEOUT_MS || "30000", 10);
 const MAX_REDIRECTS = Number.parseInt(process.env.MAX_REDIRECTS || "5", 10);
@@ -74,6 +80,14 @@ const CONTROL_HEADERS = new Set([
 ]);
 
 const isTruthy = (value) => /^(1|true|yes|on)$/i.test(String(value || "").trim());
+
+// Localhost targets are legitimate while developing against a local API, so the
+// guard is opt-in. Enable it whenever the relay is hosted publicly (the Docker
+// image does), so it cannot be used to reach internal services or metadata.
+const BLOCK_PRIVATE_TARGETS = isTruthy(process.env.BLOCK_PRIVATE_TARGETS);
+const PRIVATE_HOST =
+  /^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|::1|\[::1\]|172\.(1[6-9]|2\d|3[01])\.)/i;
+const PRIVATE_SUFFIX = /\.(local|internal|localhost)$/i;
 
 const corsHeaders = (origin) => ({
   "Access-Control-Allow-Origin": origin,
@@ -198,6 +212,19 @@ const sendJson = (response, status, payload, extraHeaders = {}) => {
 
 const server = http.createServer(async (request, response) => {
   const { pathname } = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
+  const origin = request.headers.origin;
+
+  // Hosting platforms probe a health path; a plain 404 looks like a failed
+  // deploy. `/` also answers so a browser visit confirms the relay is live.
+  if (pathname === "/" || pathname === "/healthz" || pathname === "/health") {
+    sendJson(
+      response,
+      200,
+      { ok: true, service: "signal-relay", tlsBypass: true, route: ROUTE_PATH },
+      corsHeaders(origin || "*")
+    );
+    return;
+  }
 
   if (pathname !== ROUTE_PATH) {
     response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
@@ -205,7 +232,6 @@ const server = http.createServer(async (request, response) => {
     return;
   }
 
-  const origin = request.headers.origin;
   if (origin && !ANY_ORIGIN && !ALLOWED_ORIGINS.has(origin)) {
     sendJson(response, 403, { success: false, error: "Origin is not allowed", details: origin });
     return;
@@ -243,6 +269,19 @@ const server = http.createServer(async (request, response) => {
 
   if (!["http:", "https:"].includes(targetUrl.protocol)) {
     sendJson(response, 400, { success: false, error: "Only http and https targets are supported" }, cors);
+    return;
+  }
+
+  if (
+    BLOCK_PRIVATE_TARGETS &&
+    (PRIVATE_HOST.test(targetUrl.hostname) || PRIVATE_SUFFIX.test(targetUrl.hostname))
+  ) {
+    sendJson(
+      response,
+      403,
+      { success: false, error: "Target host is not allowed", details: targetUrl.hostname },
+      cors
+    );
     return;
   }
 
@@ -294,8 +333,11 @@ server.on("error", (error) => {
   process.exit(1);
 });
 
-server.listen(PORT, "127.0.0.1", () => {
-  console.log(`TLS-capable relay listening on http://127.0.0.1:${PORT}${ROUTE_PATH}`);
+server.listen(PORT, HOST, () => {
+  const shown = HOST === "0.0.0.0" ? "0.0.0.0" : HOST;
+  console.log(`TLS-capable relay listening on http://${shown}:${PORT}${ROUTE_PATH}`);
+  console.log(`Health check: http://${shown}:${PORT}/healthz`);
+  console.log(`Allowed origins: ${[...ALLOWED_ORIGINS].join(", ") || "(none)"}`);
 });
 
 const shutdown = () => {

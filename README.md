@@ -46,7 +46,7 @@ npm.cmd run dev
 
 `npm run dev` starts a small Node relay on `http://127.0.0.1:8788/proxy` automatically. It speaks the same protocol as the Cloudflare Worker but, unlike a Worker, it can genuinely disable TLS certificate validation — that is what powers **Ignore SSL certificate errors** locally. Stop it with `SIGNAL_LOCAL_RELAY=off npm run dev` if you don't want it.
 
-Requests are routed automatically: in development the local relay is tried first, then the build-time Worker relay (from `VITE_PROXY_URL`), then the browser. A deployed build tries the build-time relay first and only falls back to the local relay if that endpoint is unreachable. Nothing is exposed in the UI.
+Requests are routed automatically: in development the local relay is tried first, then the relays listed in `VITE_PROXY_URL`, then the browser. A deployed build tries `VITE_PROXY_URL` in order and only falls back to the local relay if none of them answer. Nothing is exposed in the UI.
 
 To run the Worker locally as well (optional):
 
@@ -85,15 +85,29 @@ Bash (`\`), PowerShell (`` ` ``), and cmd (`^`) line continuations are normalize
 
 ### Frontend
 
-Set `VITE_PROXY_URL` at build time to point at your deployed Worker relay (a `.env.local` file works for local development):
+Set `VITE_PROXY_URL` at build time to the relay(s) the deployed app should use — a `.env.local` file for local builds, environment variables in the Netlify dashboard for the site:
 
 ```bash
-VITE_PROXY_URL=https://your-worker.workers.dev/proxy npm run build
+# Netlify Function (recommended: same origin, real TLS bypass)
+VITE_PROXY_URL=/proxy
+
+# Worker fast path, Netlify Function for certificate failures
+VITE_PROXY_URL=https://your-worker.workers.dev/proxy,/proxy
 ```
 
-In development the auto-started Node relay is tried first, so certificate bypass works offline and for CORS-restricted APIs. A deployed build tries `VITE_PROXY_URL` first, so normal traffic never touches localhost; the local relay is only a last-resort fallback when that relay is unreachable. **Ignore SSL certificate errors** in **Environment → Network** controls the relay's TLS verification; redirect handling can also be changed there.
+The value is a comma-separated list tried in order. **Ignore SSL certificate errors** in **Environment → Network** controls TLS verification: when it is on, a relay that reports a certificate failure (Cloudflare `525`/`526`, or an `x-proxy-tls-error` response) is skipped and the next relay is used, with the browser as the final fallback.
 
-A Cloudflare Worker cannot skip TLS verification, so certificate bypass requires the Node relay. For a hosted deployment, run `api-tester-proxy/node-relay.mjs` on any Node host (with `ALLOWED_ORIGINS` set to your app's origin) and point `VITE_PROXY_URL` at it. The Worker remains available for CORS, with an automatic browser retry when a certificate fails.
+### Certificate bypass when deployed
+
+A Cloudflare Worker **cannot** skip TLS verification — there is no `rejectUnauthorized` equivalent — so an origin with an invalid or incomplete certificate (for example `beta.shramsuvidha.gov.in`) always answers `526`. TLS bypass therefore has to happen on plain Node.
+
+The repository ships `netlify/functions/relay.mjs`, which Netlify serves at `/proxy` (configured in `netlify.toml`). It speaks the same protocol as the Worker, sets `rejectUnauthorized: false` when the app asks for it, blocks private hosts, and streams responses. Point Netlify's `VITE_PROXY_URL` at `/proxy` (or put it second in a comma-separated list) and redeploy — no extra hosting required.
+
+If you prefer a separate relay, `api-tester-proxy/node-relay.mjs` is a zero-dependency Node server that does the same thing. It listens on `$PORT` (or `RELAY_PORT`, default `8788`), binds `0.0.0.0` when the platform sets `PORT`, answers `GET /healthz`, and ships with a Dockerfile:
+
+```bash
+ALLOWED_ORIGINS=https://apitesterpro.netlify.app node api-tester-proxy/node-relay.mjs
+```
 
 ### Proxy worker
 
@@ -143,14 +157,17 @@ API-Tester/
 │   ├── services/apiService.js  # Automatic relay/direct transport, response parsing, tests
 │   └── utils/                  # cURL parser, helpers, code generators
 ├── public/signal.svg
+├── netlify/
+│   └── functions/relay.mjs     # TLS-capable relay served at /proxy when deployed
 ├── api-tester-proxy/           # Cloudflare Worker relay, Node TLS relay + tests
-│   └── node-relay.mjs          # Local relay that can ignore certificate errors
+│   ├── node-relay.mjs          # Standalone/local relay that can ignore certificate errors
+│   └── Dockerfile              # Optional container for hosting node-relay.mjs
 └── vite.config.js
 ```
 
 ## Data & privacy
 
-Collections, environment variables, settings, and history are stored only in the browser's `localStorage`. Requests are sent to the URL you enter — through the local Node relay when it is running, otherwise through the configured relay, otherwise directly from the browser. Relays forward your request headers and body to the target URL and do not store them.
+Collections, environment variables, settings, and history are stored only in the browser's `localStorage`. Requests are sent to the URL you enter — through the local Node relay or `/proxy` when it is available, otherwise through the configured relay, otherwise directly from the browser. Relays forward your request headers and body to the target URL and do not store them.
 
 ## License
 

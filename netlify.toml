@@ -1,0 +1,11 @@
+# The Vite app is published from dist/, and netlify/functions/relay.mjs is the
+# TLS-capable relay served at /proxy (see the comment at the top of that file).
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+[functions]
+  directory = "netlify/functions"
